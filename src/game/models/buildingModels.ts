@@ -1,0 +1,282 @@
+import * as THREE from 'three';
+import { BuildingType } from '../types/game';
+
+export function createBuildingModel(
+  type: BuildingType,
+  isPreview = false,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c5334, roughness: 0.85, metalness: 0.05 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x4f3420, roughness: 0.9, metalness: 0.05 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x436045, roughness: 0.92, metalness: 0.02 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88, metalness: 0.08 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.82 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd99b43, roughness: 0.3, metalness: 0.8 });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.85,
+    roughness: 0.15,
+    metalness: 0.2,
+  });
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xea580c,
+    emissiveIntensity: 1.5,
+    roughness: 0.4,
+  });
+
+  switch (type) {
+    case 'campfire': {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), stoneMat);
+        stone.position.set(Math.cos(a) * 0.56, 0.1, Math.sin(a) * 0.56);
+        stone.scale.set(1.1, 0.7, 1.1);
+        g.add(stone);
+      }
+      for (let i = 0; i < 4; i++) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.75, 7), darkWoodMat);
+        log.rotation.z = Math.PI / 2 - 0.3;
+        log.rotation.y = (i / 4) * Math.PI;
+        log.position.y = 0.14;
+        g.add(log);
+      }
+      const ember = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), emberMat);
+      ember.position.y = 0.14;
+      ember.name = 'campfire_ember';
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.18, 0.52, 7),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.88 }),
+      );
+      flame.position.y = 0.42;
+      flame.name = 'campfire_flame';
+      g.add(ember, flame);
+      if (!isPreview) {
+        const light = new THREE.PointLight(0xff8c32, 3.0, 16, 1.6);
+        light.position.y = 0.75;
+        light.name = 'campfire_light';
+        g.add(light);
+      }
+      break;
+    }
+
+    case 'basic_workbench': {
+      const top = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.14, 1.0), woodMat);
+      top.position.y = 0.92;
+      for (const [lx, lz] of [
+        [-0.75, -0.38],
+        [0.75, -0.38],
+        [-0.75, 0.38],
+        [0.75, 0.38],
+      ]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.14), darkWoodMat);
+        leg.position.set(lx, 0.45, lz);
+        g.add(leg);
+      }
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.76), darkWoodMat);
+      shelf.position.y = 0.32;
+      const anvil = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.24), ironMat);
+      anvil.position.set(-0.48, 1.1, 0);
+      const mallet = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 8), brassMat);
+      mallet.rotation.z = Math.PI / 2;
+      mallet.position.set(0.35, 1.04, 0.15);
+      g.add(top, shelf, anvil, mallet);
+      break;
+    }
+
+    case 'advanced_workbench': {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.9, 1.15), ironMat);
+      base.position.y = 0.45;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.14, 1.25), darkWoodMat);
+      deck.position.y = 0.96;
+      const gantry = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.14, 0.18), brassMat);
+      gantry.position.set(0, 1.75, -0.45);
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 0.14), ironMat);
+      postL.position.set(-0.88, 1.38, -0.45);
+      const postR = postL.clone();
+      postR.position.x = 0.88;
+      const forgeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), crystalMat);
+      forgeCore.position.set(0, 1.32, 0);
+      forgeCore.name = 'station_crystal';
+      g.add(base, deck, gantry, postL, postR, forgeCore);
+      break;
+    }
+
+    case 'research_station': {
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.28, 0.22, 8), stoneMat);
+      plinth.position.y = 0.11;
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.86, 1.0), ironMat);
+      desk.position.y = 0.56;
+      const consolePanel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 0.5, 0.08),
+        new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.75,
+          roughness: 0.2,
+        }),
+      );
+      consolePanel.position.set(-0.28, 1.32, -0.25);
+      consolePanel.rotation.x = -0.22;
+      const scannerRing = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.04, 8, 18), brassMat);
+      scannerRing.position.set(0.48, 1.35, 0);
+      scannerRing.rotation.x = Math.PI / 3;
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 1), crystalMat);
+      orb.position.set(0.48, 1.35, 0);
+      orb.name = 'station_crystal';
+      g.add(plinth, desk, consolePanel, scannerRing, orb);
+      break;
+    }
+
+    case 'repair_station': {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.88, 1.0), darkWoodMat);
+      bench.position.y = 0.44;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 1.08), ironMat);
+      top.position.y = 0.92;
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.12, 14), stoneMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(-0.48, 1.24, 0);
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 0.1), brassMat);
+      rack.position.set(0.4, 1.25, -0.38);
+      g.add(bench, top, wheel, rack);
+      break;
+    }
+
+    case 'storage_box': {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.65, 0.8), woodMat);
+      body.position.y = 0.34;
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.16, 0.85), darkWoodMat);
+      lid.position.y = 0.74;
+      const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.8, 0.86), ironMat);
+      strapL.position.set(-0.38, 0.42, 0);
+      const strapR = strapL.clone();
+      strapR.position.x = 0.38;
+      const lock = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.08), brassMat);
+      lock.position.set(0, 0.66, 0.43);
+      g.add(body, lid, strapL, strapR, lock);
+      break;
+    }
+
+    case 'wooden_shelter': {
+      // A-frame survival shelter
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 2.8), darkWoodMat);
+      floor.position.y = 0.06;
+      const roofL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.35, 2.9), roofMat);
+      roofL.position.set(-0.88, 1.05, 0);
+      roofL.rotation.z = -0.62;
+      const roofR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.35, 2.9), roofMat);
+      roofR.position.set(0.88, 1.05, 0);
+      roofR.rotation.z = 0.62;
+      const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.0, 8), woodMat);
+      ridge.rotation.x = Math.PI / 2;
+      ridge.position.y = 2.02;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.4, 0.14), woodMat);
+      back.position.set(0, 0.75, -1.35);
+      g.add(floor, roofL, roofR, ridge, back);
+      break;
+    }
+
+    case 'wooden_house': {
+      const foundation = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.25, 4.4), stoneMat);
+      foundation.position.y = 0.125;
+      const wallBack = new THREE.Mesh(new THREE.BoxGeometry(4.1, 2.4, 0.22), woodMat);
+      wallBack.position.set(0, 1.45, -1.95);
+      const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.4, 4.1), woodMat);
+      wallL.position.set(-1.95, 1.45, 0);
+      const wallR = wallL.clone();
+      wallR.position.x = 1.95;
+      // Front walls leaving open doorway
+      const frontL = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.4, 0.22), woodMat);
+      frontL.position.set(-1.38, 1.45, 1.95);
+      const frontR = frontL.clone();
+      frontR.position.x = 1.38;
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 0.22), darkWoodMat);
+      lintel.position.set(0, 2.38, 1.95);
+      // Pitched roof
+      const roofL = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.18, 4.65), roofMat);
+      roofL.position.set(-1.12, 3.1, 0);
+      roofL.rotation.z = 0.48;
+      const roofR = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.18, 4.65), roofMat);
+      roofR.position.set(1.12, 3.1, 0);
+      roofR.rotation.z = -0.48;
+      const porchLantern = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.22), emberMat);
+      porchLantern.position.set(0.85, 2.15, 2.15);
+      g.add(foundation, wallBack, wallL, wallR, frontL, frontR, lintel, roofL, roofR, porchLantern);
+      if (!isPreview) {
+        const lamp = new THREE.PointLight(0xffb347, 1.6, 12, 1.6);
+        lamp.position.set(0, 2.1, 0);
+        g.add(lamp);
+      }
+      break;
+    }
+
+    case 'stone_lantern': {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.22, 6), stoneMat);
+      base.position.y = 0.11;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.9, 6), stoneMat);
+      post.position.y = 0.65;
+      const chamber = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), emberMat);
+      chamber.position.y = 1.26;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.28, 6), stoneMat);
+      cap.position.y = 1.56;
+      g.add(base, post, chamber, cap);
+      if (!isPreview) {
+        const l = new THREE.PointLight(0xfbbf24, 2.0, 14, 1.7);
+        l.position.y = 1.3;
+        g.add(l);
+      }
+      break;
+    }
+
+    case 'crystal_totem': {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 0.35, 6), stoneMat);
+      base.position.y = 0.18;
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 1.35, 6), stoneMat);
+      pillar.position.y = 1.0;
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), crystalMat);
+      shard.scale.set(0.8, 1.5, 0.8);
+      shard.position.y = 2.05;
+      shard.name = 'station_crystal';
+      g.add(base, pillar, shard);
+      break;
+    }
+
+    case 'wooden_fence': {
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.16), darkWoodMat);
+      postL.position.set(-0.9, 0.52, 0);
+      const postR = postL.clone();
+      postR.position.x = 0.9;
+      const railTop = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.12, 0.08), woodMat);
+      railTop.position.set(0, 0.82, 0);
+      const railBot = railTop.clone();
+      railBot.position.y = 0.42;
+      g.add(postL, postR, railTop, railBot);
+      break;
+    }
+  }
+
+  g.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.castShadow = !isPreview;
+      obj.receiveShadow = !isPreview;
+    }
+  });
+  return g;
+}
+
+export function applyPreviewTint(group: THREE.Group, valid: boolean): void {
+  const col = valid ? 0x2dd4bf : 0xef4444;
+  group.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh) {
+      m.material = new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      });
+    }
+  });
+}

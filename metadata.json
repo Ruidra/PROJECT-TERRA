@@ -1,0 +1,6 @@
+{
+  "name": "PROJECT TERRA",
+  "description": "Open-world 3D survival, crafting, base-building, and creature exploration expedition powered by Three.js and Rapier physics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

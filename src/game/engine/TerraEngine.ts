@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from '../audio/soundEngine';
+import { FARM_ANIMAL_CATALOG } from '../data/animals';
+import { CROP_DEFINITIONS } from '../data/crops';
 import { BUILDINGS, ITEMS } from '../data/items';
 import { LORE_POINTS, REGION_LIST, WORLD_BOUNDARY } from '../data/locations';
 import { CREATURE_SPECIES } from '../data/quests';
@@ -13,6 +15,7 @@ import {
   syncPlayerVisualEquipment,
 } from '../models/playerModel';
 import { createRapierPhysics, RapierPhysicsContext } from '../physics/rapierWorld';
+import { AnimalManager, stepAnimalsSimulation } from '../systems/animalSystem';
 import { CreatureManager } from '../systems/creatureSystem';
 import { createEnvironmentRig, EnvironmentRig } from '../systems/environmentSystem';
 import {
@@ -26,21 +29,45 @@ import {
   stepSurvivalStats,
 } from '../systems/survivalSystem';
 import {
+  applyDayRolloverWeather,
+  getRegionalEffectiveWeather,
+  SEASON_CONFIGS,
+  stepWeatherSimulation,
+} from '../systems/weatherSystem';
+import {
+  AnimalAnimState,
   BuildingType,
   CreatureSpeciesId,
+  DomesticPet,
+  FarmAnimal,
+  FarmFacilityState,
   GameSettings,
+  GardenPlotState,
   PartnerActionKind,
   PartnerBehaviorMode,
-  PartnerState,
   PlacedBuilding,
   PlayerPose,
   RegionId,
+  SeasonCalendarState,
+  SeasonId,
   SleepPeriodOption,
   SurvivalStats,
   TerraSaveData,
+  WeatherSimulationState,
   WeatherType,
   WorldInteractionTarget,
 } from '../types/game';
+import {
+  buildFarmyard,
+  FARM_BOUNDS,
+  FarmyardRig,
+  resolveFarmyardCollisions,
+  updateFarmyard,
+} from '../world/farmyard';
+import {
+  GardenVisualManager,
+  stepGardenPlotsSimulation,
+} from '../world/garden';
 import {
   buildHomestead,
   HOME_BOUNDS,
@@ -50,10 +77,12 @@ import {
   updateHomestead,
 } from '../world/homestead';
 import {
+  applySeasonAndWeatherToWorld,
   buildTerraWorld,
   groundHeightAt,
   groundSlopeAt,
   HarvestNode,
+  walkableSurfaceHeightAt,
   WATER_LEVEL,
   WorldBuildResult,
 } from '../world/terrain';
@@ -95,6 +124,14 @@ export interface EngineCallbacks {
   onInteractLore: (loreId: string) => void;
   onInteractNpc: (npcId: string, activityLabel: string) => void;
   onInteractPartner: (activityLabel: string, mode: PartnerBehaviorMode) => void;
+  onInteractAnimal: (kind: 'pet' | 'farm_animal', id: string) => void;
+  onInteractGardenPlot: (plotId: string) => void;
+  onOpenFarmModal: (initialTab?: 'pets' | 'shop' | 'farm' | 'storage') => void;
+  onSyncAnimalsRuntime: (
+    pets: DomesticPet[],
+    farmAnimals: FarmAnimal[],
+    farm: FarmFacilityState,
+  ) => void;
   onOpenSleepModal: () => void;
   onSleepFade: (opacity: number, label: string) => void;
   onCompleteSleep: (wakeTime: number, dayDelta: number, restGain: number) => void;
@@ -117,7 +154,9 @@ export interface EngineCallbacks {
       | 'journal'
       | 'equipment'
       | 'character'
-      | 'relationships',
+      | 'relationships'
+      | 'animals'
+      | 'weather',
   ) => void;
   onHotbarSlot: (index: number) => void;
   onPlaceRequested: (
@@ -129,7 +168,10 @@ export interface EngineCallbacks {
   onSurvivalTick: (
     nextSurvival: SurvivalStats,
     nextTime: number,
-    nextWeather: WeatherType,
+    weatherState: WeatherSimulationState,
+    seasonState: SeasonCalendarState,
+    effectiveWeather: WeatherType,
+    gardenPlots: GardenPlotState[],
     dayRollover: boolean,
   ) => void;
   onToast: (title: string, detail?: string, tone?: 'info' | 'success' | 'warning' | 'discovery') => void;
@@ -145,6 +187,15 @@ export interface EngineHudSnapshot {
   periodLabel: string;
   worldTime: number;
   weather: WeatherType;
+  effectiveWeather: WeatherType;
+  season: SeasonId;
+  dayOfSeason: number;
+  daysPerSeason: number;
+  year: number;
+  rainIntensity: number;
+  windKmh: number;
+  wetness: number;
+  lightningFlash: number;
   ambientTempC: number;
   interactTarget: WorldInteractionTarget | null;
   buildPreviewValid: boolean;
@@ -168,7 +219,10 @@ export class TerraEngine {
   private creatureMgr!: CreatureManager;
   private npcMgr!: NpcManager;
   private homestead!: HomesteadRig;
+  private farmyard!: FarmyardRig;
+  private gardenMgr!: GardenVisualManager;
   private partnerMgr!: PartnerManager;
+  private animalMgr!: AnimalManager;
   private raycaster = new THREE.Raycaster();
 
   private isSoftwareGl = false;
@@ -240,13 +294,20 @@ export class TerraEngine {
   // Projectiles & FX pools
   private projectiles: ActiveProjectile[] = [];
   private particles: BurstParticle[] = [];
+  private burstGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+  private burstMats = new Map<number, THREE.MeshBasicMaterial>();
 
   // Synced save mirror
   private saveRef: TerraSaveData;
   private hudEmitTimer = 0;
-  private weatherTimer = 90;
   private survivalSyncTimer = 0;
+  private animalSimTimer = 0;
+  private gardenSimTimer = 0;
   private pendingDayRollover = false;
+  private lastRegionId: RegionId = 'green_forest';
+  private currentEffectiveWeather: WeatherType = 'clear';
+  private lightningFlash = 0;
+  private prevPlayerYaw = 0;
   private lastTime = performance.now();
   private elapsed = 0;
 
@@ -312,10 +373,21 @@ export class TerraEngine {
         ? 350
         : this.saveRef.settings.graphicsPreset === 'medium'
           ? 750
-          : 1250;
+          : this.saveRef.settings.graphicsPreset === 'ultra'
+            ? 2100
+            : 1350;
 
     this.world = buildTerraWorld(this.scene, grassCount);
     this.homestead = buildHomestead(this.scene);
+    this.farmyard = buildFarmyard(this.scene);
+    this.gardenMgr = new GardenVisualManager(this.scene);
+    this.gardenMgr.sync(
+      this.saveRef.gardenPlots,
+      this.saveRef.weatherState,
+      this.saveRef.seasonState.season,
+    );
+    this.currentEffectiveWeather = this.saveRef.weatherState.current;
+    this.prevPlayerYaw = this.playerYaw;
     this.env = createEnvironmentRig(this.scene, this.isSoftwareGl);
     this.creatureMgr = new CreatureManager(this.scene);
     this.npcMgr = new NpcManager(
@@ -324,6 +396,11 @@ export class TerraEngine {
       this.world.benches,
     );
     this.partnerMgr = new PartnerManager(this.scene, this.saveRef.family.partner);
+    this.animalMgr = new AnimalManager(
+      this.scene,
+      this.saveRef.pets,
+      this.saveRef.farmAnimals,
+    );
 
     this.playerInsideHouse =
       this.saveRef.home.playerInside ||
@@ -389,12 +466,19 @@ export class TerraEngine {
         ? 1
         : settings.graphicsPreset === 'medium'
           ? 1.5
-          : 2;
+          : settings.graphicsPreset === 'ultra'
+            ? 2.25
+            : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = settings.graphicsPreset !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (this.env) {
-      const sSize = settings.graphicsPreset === 'high' ? 2048 : 1024;
+      const sSize =
+        settings.graphicsPreset === 'ultra'
+          ? 4096
+          : settings.graphicsPreset === 'high'
+            ? 2048
+            : 1024;
       if (this.env.sunLight.shadow.mapSize.width !== sSize) {
         this.env.sunLight.shadow.mapSize.set(sSize, sSize);
         this.env.sunLight.shadow.map?.dispose();
@@ -423,6 +507,10 @@ export class TerraEngine {
 
   public setTalkingPartner(talking: boolean): void {
     this.partnerMgr?.setTalking(talking);
+  }
+
+  public triggerAnimalReaction(id: string, anim: AnimalAnimState, durationSec = 2.0): void {
+    this.animalMgr?.triggerAnim(id, anim, durationSec);
   }
 
   public setPlayerPose(pose: PlayerPose): void {
@@ -578,24 +666,44 @@ export class TerraEngine {
       nextSave.buildings.some((b, i) => b.id !== this.saveRef.buildings[i]?.id);
     const presetChanged =
       nextSave.settings.graphicsPreset !== this.saveRef.settings.graphicsPreset;
+    const gardenChanged =
+      nextSave.gardenPlots !== this.saveRef.gardenPlots;
+    const dayOrSeasonLenChanged =
+      nextSave.dayCount !== this.saveRef.dayCount ||
+      nextSave.settings.daysPerSeason !== this.saveRef.settings.daysPerSeason;
 
-    this.saveRef = nextSave;
+    this.saveRef = dayOrSeasonLenChanged
+      ? nextSave
+      : {
+          ...nextSave,
+          weatherState: this.saveRef.weatherState,
+          seasonState: this.saveRef.seasonState,
+          weather: this.saveRef.weather,
+        };
     if (profileChanged) {
-      applyCharacterCustomization(this.playerRig, nextSave.characterProfile);
+      applyCharacterCustomization(this.playerRig, this.saveRef.characterProfile);
     }
     if (partnerAppChanged && this.partnerMgr) {
-      this.partnerMgr.rebuildAppearance(nextSave.family.partner);
+      this.partnerMgr.rebuildAppearance(this.saveRef.family.partner);
     }
     if (eqChanged) {
-      syncPlayerVisualEquipment(this.playerRig, nextSave.equipment);
+      syncPlayerVisualEquipment(this.playerRig, this.saveRef.equipment);
     }
     if (buildingsChanged) {
-      this.syncBuildings(nextSave.buildings);
+      this.syncBuildings(this.saveRef.buildings);
     }
     if (presetChanged) {
-      this.applyGraphicsPreset(nextSave.settings);
+      this.applyGraphicsPreset(this.saveRef.settings);
     }
-    soundEngine.applySettings(nextSave.settings);
+    if ((gardenChanged || buildingsChanged) && this.gardenMgr) {
+      this.gardenMgr.sync(
+        this.saveRef.gardenPlots,
+        this.saveRef.weatherState,
+        this.saveRef.seasonState.season,
+      );
+    }
+    this.animalMgr?.syncFromSave(this.saveRef.pets, this.saveRef.farmAnimals);
+    soundEngine.applySettings(this.saveRef.settings);
   }
 
   public syncPlayerSpawnFromSave(save: TerraSaveData): void {
@@ -616,6 +724,7 @@ export class TerraEngine {
       this.partnerMgr.insideHouse = save.family.partner.insideHouse;
       this.partnerMgr.mode = save.family.partner.mode;
     }
+    this.animalMgr?.syncFromSave(save.pets, save.farmAnimals);
     applyCharacterCustomization(this.playerRig, save.characterProfile);
     syncPlayerVisualEquipment(this.playerRig, save.equipment);
     this.syncBuildings(save.buildings);
@@ -907,6 +1016,44 @@ export class TerraEngine {
       return;
     }
 
+    if (target.kind === 'pet') {
+      const pet = this.animalMgr.pets.find((p) => p.id === target.id);
+      if (pet) {
+        soundEngine.playPetSound(pet.data.species);
+        this.animalMgr.triggerAnim(pet.id, 'play', 1.8);
+      }
+      this.callbacks.onInteractAnimal('pet', target.id);
+      return;
+    }
+
+    if (target.kind === 'farm_animal') {
+      const animal = this.animalMgr.farmAnimals.find((f) => f.id === target.id);
+      if (animal) {
+        soundEngine.playFarmSound(animal.data.species);
+        this.animalMgr.triggerAnim(animal.id, 'play', 1.5);
+      }
+      this.callbacks.onInteractAnimal('farm_animal', target.id);
+      return;
+    }
+
+    if (target.kind === 'farm_trough') {
+      soundEngine.playUiClick();
+      this.callbacks.onOpenFarmModal('farm');
+      return;
+    }
+
+    if (target.kind === 'farm_storage') {
+      soundEngine.playUiClick();
+      this.callbacks.onOpenFarmModal('storage');
+      return;
+    }
+
+    if (target.kind === 'garden_plot') {
+      soundEngine.playUiClick();
+      this.callbacks.onInteractGardenPlot(target.id);
+      return;
+    }
+
     if (target.kind === 'npc') {
       const npc = this.npcMgr.npcs.find((n) => n.def.id === target.id);
       if (npc) {
@@ -1006,10 +1153,13 @@ export class TerraEngine {
   }
 
   private spawnBurst(origin: THREE.Vector3, colorHex: number, count: number): void {
-    const geo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    let mat = this.burstMats.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this.burstMats.set(colorHex, mat);
+    }
     for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(this.burstGeo, mat);
       mesh.position.copy(origin);
       this.scene.add(mesh);
       this.particles.push({
@@ -1105,6 +1255,88 @@ export class TerraEngine {
           label: this.playerPose === 'sitting' ? 'Stand Up' : 'Sit at Dining Table',
           subLabel: 'Kitchen & Dining',
           distance: dDining,
+        };
+      }
+    }
+
+    for (const pet of this.animalMgr.pets) {
+      const d = pet.position.distanceTo(this.playerPos);
+      if (d < 2.8 && d < minD) {
+        minD = d;
+        best = {
+          kind: 'pet',
+          id: pet.id,
+          label: `Interact with ${pet.data.name}`,
+          subLabel: `${pet.data.breed} · ${pet.data.routineLabel}`,
+          distance: d,
+        };
+      }
+    }
+
+    for (const animal of this.animalMgr.farmAnimals) {
+      const d = animal.position.distanceTo(this.playerPos);
+      if (d < 2.9 && d < minD) {
+        minD = d;
+        const spec = FARM_ANIMAL_CATALOG[animal.data.species];
+        const readyTag =
+          animal.data.productReady && !animal.data.isYoung ? ' · Product Ready!' : '';
+        best = {
+          kind: 'farm_animal',
+          id: animal.id,
+          label:
+            animal.data.productReady && !animal.data.isYoung
+              ? `Care / Collect ${animal.data.name}`
+              : `Care for ${animal.data.name}`,
+          subLabel: `${spec.label}${readyTag}`,
+          distance: d,
+        };
+      }
+    }
+
+    const dFeedTrough = this.playerPos.distanceTo(FARM_BOUNDS.feedTroughPos);
+    const dWaterTrough = this.playerPos.distanceTo(FARM_BOUNDS.waterTroughPos);
+    const dTrough = Math.min(dFeedTrough, dWaterTrough);
+    if (dTrough < 2.5 && dTrough < minD) {
+      minD = dTrough;
+      best = {
+        kind: 'farm_trough',
+        id: 'farm_troughs',
+        label: 'Manage Feed & Water Troughs',
+        subLabel: `Hay ${Math.round(this.saveRef.farm.feedTroughLevel)}% · Water ${Math.round(this.saveRef.farm.waterTroughLevel)}%`,
+        distance: dTrough,
+      };
+    }
+
+    const dFarmStorage = this.playerPos.distanceTo(FARM_BOUNDS.farmStoragePos);
+    if (dFarmStorage < 2.5 && dFarmStorage < minD) {
+      minD = dFarmStorage;
+      best = {
+        kind: 'farm_storage',
+        id: 'farm_storage_crate',
+        label: 'Open Farm Storage & Market',
+        subLabel: 'Animal Supplies & Produce',
+        distance: dFarmStorage,
+      };
+    }
+
+    for (const plot of this.saveRef.gardenPlots) {
+      const d = Math.hypot(this.playerPos.x - plot.position[0], this.playerPos.z - plot.position[2]);
+      if (d < 2.6 && d < minD) {
+        minD = d;
+        const cropName = plot.cropId ? CROP_DEFINITIONS[plot.cropId].name : 'Empty Soil Bed';
+        const statusStr = plot.stormDamaged
+          ? 'Storm Damaged — Repair Needed'
+          : plot.cropId
+            ? plot.growthProgress >= 99
+              ? 'Ready to Harvest!'
+              : `${Math.round(plot.growthProgress)}% Grown · Moisture ${Math.round(plot.soilMoisture)}%`
+            : `Moisture ${Math.round(plot.soilMoisture)}% · Plant Seeds`;
+        best = {
+          kind: 'garden_plot',
+          id: plot.id,
+          label: plot.cropId ? `Tend ${cropName}` : 'Tend Garden Plot',
+          subLabel: statusStr,
+          distance: d,
         };
       }
     }
@@ -1242,12 +1474,34 @@ export class TerraEngine {
 
     if (this.titleMode) {
       this.updateTitleCamera(dt);
+      const season = this.saveRef.seasonState.season;
+      const ws = this.saveRef.weatherState;
+      const eff = getRegionalEffectiveWeather(
+        ws.current,
+        season,
+        'green_forest',
+        this.playerPos.y,
+        this.saveRef.worldTime,
+      );
       const envInfo = this.env.update(
         dt,
         this.saveRef.worldTime,
-        this.saveRef.weather,
+        ws,
+        season,
+        eff,
         this.playerPos,
         this.saveRef.settings.graphicsPreset,
+        this.elapsed,
+      );
+      const snowCov = eff === 'snow' ? 0.65 : eff === 'frost' ? 0.35 : season === 'winter' ? 0.25 : 0;
+      applySeasonAndWeatherToWorld(
+        this.world,
+        season,
+        ws.wetGroundFactor,
+        ws.windStrength,
+        snowCov,
+        this.elapsed,
+        dt,
       );
       this.npcMgr.update(
         dt,
@@ -1255,6 +1509,8 @@ export class TerraEngine {
         this.saveRef.worldTime,
         this.playerPos,
         this.saveRef.npcStates,
+        eff,
+        ws.rainIntensity,
       );
       this.partnerMgr.update(
         dt,
@@ -1264,6 +1520,8 @@ export class TerraEngine {
         this.playerYaw,
         this.playerInsideHouse,
         this.saveRef.family.partner,
+        eff,
+        ws.rainIntensity,
       );
       updateHomestead(
         this.homestead,
@@ -1274,6 +1532,20 @@ export class TerraEngine {
         false,
         this.saveRef.home.bedQuality || 2,
       );
+      this.animalMgr.update(
+        dt,
+        this.elapsed,
+        this.saveRef.worldTime,
+        this.playerPos,
+        this.playerYaw,
+        false,
+        ws.rainIntensity > 0.25,
+        this.saveRef.farm,
+        this.saveRef.buildings,
+        eff === 'snow' || eff === 'frost',
+        ws.rainIntensity,
+      );
+      updateFarmyard(this.farmyard, this.saveRef.farm, this.saveRef.worldTime);
       this.animateWorldProps(dt, envInfo.ambientTempC);
       this.renderer.render(this.scene, this.camera);
       this.scheduleNextTick();
@@ -1373,7 +1645,7 @@ export class TerraEngine {
       } else {
         const nx = THREE.MathUtils.clamp(this.playerPos.x + dx, -WORLD_BOUNDARY, WORLD_BOUNDARY);
         const nz = THREE.MathUtils.clamp(this.playerPos.z + dz, -WORLD_BOUNDARY, WORLD_BOUNDARY);
-        const gy = isPointInsideHomestead(nx, nz) ? HOME_BOUNDS.floorY : groundHeightAt(nx, nz);
+        const gy = isPointInsideHomestead(nx, nz) ? HOME_BOUNDS.floorY : walkableSurfaceHeightAt(nx, nz);
         let ny = this.playerPos.y + dy;
         if (ny <= gy) {
           ny = gy;
@@ -1418,6 +1690,25 @@ export class TerraEngine {
         this.callbacks.onSyncHomeInside(nowInside, this.doorOpen);
       }
 
+      // Farmyard fence, barn, coop & trough collisions
+      if (
+        this.playerPos.x >= -5.5 &&
+        this.playerPos.x <= 13.5 &&
+        this.playerPos.z >= 19.0 &&
+        this.playerPos.z <= 37.0
+      ) {
+        const fx = this.playerPos.x;
+        const fz = this.playerPos.z;
+        resolveFarmyardCollisions(this.farmyard, this.playerPos, 0.36);
+        if (
+          this.physics &&
+          (Math.abs(fx - this.playerPos.x) > 0.002 ||
+            Math.abs(fz - this.playerPos.z) > 0.002)
+        ) {
+          this.physics.setPlayerPosition(this.playerPos.x, this.playerPos.y + 0.91, this.playerPos.z);
+        }
+      }
+
       // Footstep audio
       if (this.isGrounded && this.currentSpeed > 1.2) {
         this.footstepTimer -= dt * (isSprinting ? 1.55 : 1.0);
@@ -1428,6 +1719,11 @@ export class TerraEngine {
       }
     }
 
+    let yawDelta = ((this.playerYaw - this.prevPlayerYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    this.prevPlayerYaw = this.playerYaw;
+    const turnLean = dt > 0.001 ? THREE.MathUtils.clamp(-(yawDelta / dt) * 0.025, -0.14, 0.14) : 0;
+
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
     animatePlayerRig(
@@ -1437,6 +1733,7 @@ export class TerraEngine {
       this.isGrounded,
       this.elapsed,
       this.playerPose,
+      turnLean,
     );
 
     // 2. Third-Person Camera with Smooth Indoor / Outdoor Transition
@@ -1533,36 +1830,111 @@ export class TerraEngine {
     this.stepProjectiles(dt);
     this.stepParticles(dt);
 
-    // 5. Day/Night + Weather + Survival + Creatures + NPCs + Region Discovery
+    // 5. Day/Night + Seasons & Weather + Survival + Creatures + NPCs + Garden + Region Discovery
     const rawTime = this.saveRef.worldTime + dt * 0.08;
+    const nextTime = rawTime % 24;
     if (rawTime >= 24) {
       this.pendingDayRollover = true;
+      const prevDay = this.saveRef.dayCount;
+      const newDay = prevDay + 1;
+      const roll = applyDayRolloverWeather(
+        this.saveRef.weatherState,
+        prevDay,
+        newDay,
+        this.saveRef.settings.daysPerSeason,
+      );
+      this.saveRef.dayCount = newDay;
+      this.saveRef.seasonState = roll.seasonState;
+      this.saveRef.weatherState = roll.weatherState;
+      this.saveRef.weather = roll.weatherState.current;
+      if (roll.seasonChanged) {
+        const sName = SEASON_CONFIGS[roll.seasonState.season].name;
+        this.callbacks.onToast(
+          `Season Changed: ${sName}`,
+          `Year ${roll.seasonState.year} · ${SEASON_CONFIGS[roll.seasonState.season].tagline}`,
+          'discovery',
+        );
+      }
     }
-    const nextTime = rawTime % 24;
-    let nextWeather = this.saveRef.weather;
-    this.weatherTimer -= dt;
-    if (this.weatherTimer <= 0) {
-      this.weatherTimer = 65 + Math.random() * 55;
-      const pool: WeatherType[] = ['clear', 'clear', 'cloudy', 'rain', 'fog'];
-      nextWeather = pool[Math.floor(Math.random() * pool.length)];
-      soundEngine.setWeatherFactor(nextWeather === 'rain');
+
+    // Region Discovery check first so regional microclimates react immediately
+    let activeRegion: typeof REGION_LIST[number] | null = null;
+    for (const reg of REGION_LIST) {
+      const d = Math.hypot(this.playerPos.x - reg.center[0], this.playerPos.z - reg.center[1]);
+      if (d < reg.radius) {
+        activeRegion = reg;
+        this.lastRegionId = reg.id;
+        if (!this.saveRef.discoveredLocations.includes(reg.id)) {
+          this.callbacks.onDiscoverRegion(reg.id);
+        }
+        break;
+      }
     }
+
+    const weatherRes = stepWeatherSimulation(
+      this.saveRef.weatherState,
+      this.saveRef.seasonState,
+      this.saveRef.dayCount,
+      nextTime,
+      this.lastRegionId,
+      this.playerPos.y,
+      dt,
+    );
+    const nextWeatherState = weatherRes.next;
+    const effectiveWeather = weatherRes.effectiveWeather;
+    this.currentEffectiveWeather = effectiveWeather;
 
     const envInfo = this.env.update(
       dt,
       nextTime,
-      nextWeather,
+      nextWeatherState,
+      this.saveRef.seasonState.season,
+      effectiveWeather,
       this.playerPos,
       this.saveRef.settings.graphicsPreset,
+      this.elapsed,
     );
+    if (envInfo.didStrikeLightning) {
+      soundEngine.playThunder();
+      this.lightningFlash = 1.0;
+    } else {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.5);
+    }
+
+    const snowCover =
+      effectiveWeather === 'snow'
+        ? 0.68
+        : effectiveWeather === 'frost'
+          ? 0.35
+          : this.saveRef.seasonState.season === 'winter'
+            ? 0.25
+            : 0;
+    applySeasonAndWeatherToWorld(
+      this.world,
+      this.saveRef.seasonState.season,
+      nextWeatherState.wetGroundFactor,
+      nextWeatherState.windStrength,
+      snowCover,
+      this.elapsed,
+      dt,
+    );
+
     this.animateWorldProps(dt, envInfo.ambientTempC);
     soundEngine.setTimeOfDay(nextTime);
+    soundEngine.setWeatherAudio(
+      nextWeatherState.rainIntensity,
+      nextWeatherState.windStrength,
+      this.playerInsideHouse,
+    );
+
     this.npcMgr.update(
       dt,
       this.elapsed,
       nextTime,
       this.playerPos,
       this.saveRef.npcStates,
+      effectiveWeather,
+      nextWeatherState.rainIntensity,
     );
     this.partnerMgr.update(
       dt,
@@ -1572,6 +1944,8 @@ export class TerraEngine {
       this.playerYaw,
       this.playerInsideHouse,
       this.saveRef.family.partner,
+      effectiveWeather,
+      nextWeatherState.rainIntensity,
     );
     const doorOpenedByPartner = this.partnerMgr.doorTriggerTimer > 0;
     updateHomestead(
@@ -1583,6 +1957,84 @@ export class TerraEngine {
       this.doorOpen || doorOpenedByPartner,
       this.saveRef.home.bedQuality || 2,
     );
+    this.animalMgr.update(
+      dt,
+      this.elapsed,
+      nextTime,
+      this.playerPos,
+      this.playerYaw,
+      this.playerInsideHouse,
+      nextWeatherState.rainIntensity > 0.25,
+      this.saveRef.farm,
+      this.saveRef.buildings,
+      effectiveWeather === 'snow' || effectiveWeather === 'frost',
+      nextWeatherState.rainIntensity,
+    );
+    updateFarmyard(this.farmyard, this.saveRef.farm, nextTime);
+
+    this.gardenSimTimer += dt;
+    if (this.gardenSimTimer >= 0.8) {
+      const gardenHours = this.gardenSimTimer * 0.08;
+      this.gardenSimTimer = 0;
+      stepGardenPlotsSimulation(
+        this.saveRef.gardenPlots,
+        nextWeatherState,
+        this.saveRef.seasonState,
+        this.saveRef.buildings,
+        gardenHours,
+      );
+      this.gardenMgr.sync(
+        this.saveRef.gardenPlots,
+        nextWeatherState,
+        this.saveRef.seasonState.season,
+      );
+    }
+
+    this.animalSimTimer += dt;
+    if (this.animalSimTimer >= 1.2) {
+      const stepHours = this.animalSimTimer * 0.08;
+      this.animalSimTimer = 0;
+      const isNightNow = nextTime >= 20.5 || nextTime < 6.0;
+      const stepped = stepAnimalsSimulation(
+        this.saveRef.pets.map((p) => {
+          const live = this.animalMgr.pets.find((a) => a.id === p.id);
+          return live
+            ? {
+                ...p,
+                position: [
+                  Math.round(live.position.x * 100) / 100,
+                  Math.round(live.position.y * 100) / 100,
+                  Math.round(live.position.z * 100) / 100,
+                ],
+                yaw: live.yaw,
+              }
+            : p;
+        }),
+        this.saveRef.farmAnimals.map((f) => {
+          const live = this.animalMgr.farmAnimals.find((a) => a.id === f.id);
+          return live
+            ? {
+                ...f,
+                position: [
+                  Math.round(live.position.x * 100) / 100,
+                  Math.round(live.position.y * 100) / 100,
+                  Math.round(live.position.z * 100) / 100,
+                ],
+                yaw: live.yaw,
+              }
+            : f;
+        }),
+        this.saveRef.farm,
+        stepHours,
+        this.saveRef.dayCount,
+        isNightNow,
+        envInfo.ambientTempC,
+      );
+      this.saveRef.pets = stepped.pets;
+      this.saveRef.farmAnimals = stepped.farmAnimals;
+      this.saveRef.farm = stepped.farm;
+      this.callbacks.onSyncAnimalsRuntime(stepped.pets, stepped.farmAnimals, stepped.farm);
+    }
 
     this.creatureMgr.update(
       dt,
@@ -1611,19 +2063,6 @@ export class TerraEngine {
       }
     }
 
-    // Check Region Discovery
-    let activeRegion: typeof REGION_LIST[number] | null = null;
-    for (const reg of REGION_LIST) {
-      const d = Math.hypot(this.playerPos.x - reg.center[0], this.playerPos.z - reg.center[1]);
-      if (d < reg.radius) {
-        activeRegion = reg;
-        if (!this.saveRef.discoveredLocations.includes(reg.id)) {
-          this.callbacks.onDiscoverRegion(reg.id);
-        }
-        break;
-      }
-    }
-
     // Survival step & throttled sync
     this.survivalSyncTimer += dt;
     const maxStam = getPlayerEffectiveMaxStamina(this.saveRef);
@@ -1637,6 +2076,9 @@ export class TerraEngine {
       this.saveRef.buildings,
       bonuses.insulation,
       hasLantern,
+      nextWeatherState.rainIntensity,
+      nextWeatherState.windStrength,
+      this.playerInsideHouse,
     );
     if (this.playerPose === 'sitting') {
       nextSurv.rest = Math.min(100, nextSurv.rest + dt * 1.4);
@@ -1648,13 +2090,22 @@ export class TerraEngine {
 
     this.saveRef.survival = nextSurv;
     this.saveRef.worldTime = nextTime;
-    this.saveRef.weather = nextWeather;
+    this.saveRef.weather = effectiveWeather;
+    this.saveRef.weatherState = nextWeatherState;
 
     if (this.survivalSyncTimer >= 0.35) {
       this.survivalSyncTimer = 0;
       const rolled = this.pendingDayRollover;
       this.pendingDayRollover = false;
-      this.callbacks.onSurvivalTick(nextSurv, nextTime, nextWeather, rolled);
+      this.callbacks.onSurvivalTick(
+        nextSurv,
+        nextTime,
+        nextWeatherState,
+        this.saveRef.seasonState,
+        effectiveWeather,
+        this.saveRef.gardenPlots.map((p) => ({ ...p })),
+        rolled,
+      );
       this.callbacks.onSyncPartnerRuntime(
         [
           Math.round(this.partnerMgr.position.x * 100) / 100,
@@ -1685,7 +2136,16 @@ export class TerraEngine {
         regionId: activeRegion ? activeRegion.id : null,
         periodLabel: envInfo.periodLabel,
         worldTime: nextTime,
-        weather: nextWeather,
+        weather: nextWeatherState.current,
+        effectiveWeather: this.currentEffectiveWeather,
+        season: this.saveRef.seasonState.season,
+        dayOfSeason: this.saveRef.seasonState.dayOfSeason,
+        daysPerSeason: this.saveRef.seasonState.daysPerSeason,
+        year: this.saveRef.seasonState.year,
+        rainIntensity: nextWeatherState.rainIntensity,
+        windKmh: Math.round(nextWeatherState.windStrength * 45),
+        wetness: Math.round(nextSurv.wetness ?? 0),
+        lightningFlash: Math.max(this.lightningFlash, envInfo.lightningIntensity),
         ambientTempC: Math.round(envInfo.ambientTempC),
         interactTarget: this.findNearestInteraction(),
         buildPreviewValid: this.buildValid,
@@ -1997,6 +2457,10 @@ export class TerraEngine {
         this.callbacks.onHotkeyModal('character');
       } else if (e.code === 'KeyL' && !e.repeat) {
         this.callbacks.onHotkeyModal('relationships');
+      } else if (e.code === 'KeyN' && !e.repeat) {
+        this.callbacks.onHotkeyModal('animals');
+      } else if (e.code === 'KeyV' && !e.repeat) {
+        this.callbacks.onHotkeyModal('weather');
       } else if (/^Digit[1-6]$/.test(e.code) && !e.repeat) {
         this.callbacks.onHotbarSlot(Number(e.code.replace('Digit', '')) - 1);
       }
@@ -2133,6 +2597,17 @@ export class TerraEngine {
     clearTimeout(this.frameId);
     this.cleanupEvents();
     this.physics?.dispose();
+    this.env?.dispose();
+    this.gardenMgr?.dispose();
+    this.burstGeo.dispose();
+    for (const mat of this.burstMats.values()) mat.dispose();
+    this.burstMats.clear();
+    for (const p of this.projectiles) {
+      this.scene.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.projectiles = [];
     for (const d of this.world.disposables) d.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

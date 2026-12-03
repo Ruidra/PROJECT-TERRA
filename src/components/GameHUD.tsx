@@ -2,10 +2,12 @@ import React, { useRef } from 'react';
 import {
   Backpack,
   BookOpen,
+  CloudSun,
   Compass,
   Hammer,
   Map as MapIcon,
   Pause,
+  PawPrint,
   Shield,
   User,
   Users,
@@ -17,6 +19,7 @@ import { EngineHudSnapshot } from '../game/engine/TerraEngine';
 import { BUILDINGS, ITEMS, RARITY_META } from '../game/data/items';
 import { QUESTS } from '../game/data/quests';
 import { getXpForNextLevel } from '../game/systems/survivalSystem';
+import { SEASON_CONFIGS, WEATHER_META } from '../game/systems/weatherSystem';
 import {
   BuildingType,
   NotificationToast,
@@ -43,6 +46,8 @@ interface Props {
       | 'weapons'
       | 'character'
       | 'relationships'
+      | 'animals'
+      | 'weather'
       | 'pause',
   ) => void;
   onToggleMute: () => void;
@@ -110,9 +115,17 @@ export const GameHUD: React.FC<Props> = ({
   };
 
   const s = save.survival;
+  const seasonCfg = SEASON_CONFIGS[hud.season];
+  const weatherLabel = WEATHER_META[hud.effectiveWeather]?.label ?? hud.effectiveWeather;
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
+      {hud.lightningFlash > 0.02 && (
+        <div
+          className="fixed inset-0 pointer-events-none bg-sky-100 z-0"
+          style={{ opacity: Math.min(0.32, hud.lightningFlash * 0.25) }}
+        />
+      )}
       {/* TOP BAR ROW */}
       <div className="flex items-start justify-between gap-3">
         {/* TOP-LEFT: Character, Day, Level, XP & Survival Vitals */}
@@ -163,6 +176,12 @@ export const GameHUD: React.FC<Props> = ({
                     {Math.round(s.rest)}%
                   </span>
                 </div>
+                {hud.wetness > 5 && (
+                  <div className="col-span-2 flex justify-between text-cyan-300">
+                    <span>Wetness</span>
+                    <span>{Math.round(hud.wetness)}%</span>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex items-center justify-between pt-0.5 text-[11px] border-t border-white/10">
@@ -208,14 +227,24 @@ export const GameHUD: React.FC<Props> = ({
                 {hud.playerInsideHouse ? `${save.home.name} (Indoors)` : hud.regionName}
               </span>
             </div>
+            <div className="text-[11px] text-slate-300 font-mono-num mt-0.5 flex items-center justify-end gap-1.5">
+              <span style={{ color: seasonCfg.accentHex }} className="font-semibold">
+                {seasonCfg.name}
+              </span>
+              <span>
+                Day {hud.dayOfSeason}/{hud.daysPerSeason} · Yr {hud.year}
+              </span>
+            </div>
             <div className="text-[11px] text-slate-400 font-mono-num mt-0.5 flex items-center justify-end gap-1.5">
               <span>{clockStr}</span>
               <span aria-hidden="true">·</span>
               <span>{hud.periodLabel}</span>
               <span aria-hidden="true">·</span>
-              <span className="capitalize">{hud.weather}</span>
+              <span>{weatherLabel}</span>
               <span aria-hidden="true">·</span>
-              <span>{hud.ambientTempC}°C</span>
+              <span>{hud.windKmh} km/h</span>
+              <span aria-hidden="true">·</span>
+              <span>{hud.ambientTempC.toFixed(0)}°C</span>
             </div>
             <div className="text-[11px] text-rose-300/90 mt-0.5 truncate max-w-60">
               {save.family.partner.name}: {hud.partnerActivity}
@@ -223,8 +252,10 @@ export const GameHUD: React.FC<Props> = ({
           </div>
 
           <div className="flex flex-wrap justify-end gap-1.5">
+            <HudBtn icon={<CloudSun className="w-4 h-4 text-sky-300" />} label="Seasons" k="V" onClick={() => onOpenModal('weather')} />
             <HudBtn icon={<User className="w-4 h-4" />} label="Profile" k="P" onClick={() => onOpenModal('character')} />
             <HudBtn icon={<Users className="w-4 h-4" />} label="Social" k="L" onClick={() => onOpenModal('relationships')} />
+            <HudBtn icon={<PawPrint className="w-4 h-4 text-amber-300" />} label="Animals" k="N" onClick={() => onOpenModal('animals')} />
             <HudBtn icon={<Backpack className="w-4 h-4" />} label="Inv" k="I" onClick={() => onOpenModal('inventory')} />
             <HudBtn icon={<Wrench className="w-4 h-4" />} label="Craft" k="C" onClick={() => onOpenModal('craft')} />
             <HudBtn icon={<Hammer className="w-4 h-4" />} label="Build" k="B" onClick={() => onOpenModal('build')} />

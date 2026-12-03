@@ -9,6 +9,7 @@ import {
   NpcActivityState,
   PartnerBehaviorMode,
   PartnerState,
+  WeatherType,
 } from '../types/game';
 import {
   HOME_BOUNDS,
@@ -91,6 +92,8 @@ export class PartnerManager {
     playerYaw: number,
     playerInside: boolean,
     partnerState: PartnerState,
+    effectiveWeather: WeatherType = 'clear',
+    rainIntensity = 0,
   ): void {
     if (this.doorTriggerTimer > 0) {
       this.doorTriggerTimer = Math.max(0, this.doorTriggerTimer - dt);
@@ -219,12 +222,24 @@ export class PartnerManager {
       // Full 24h Dynamic Daily Routine
       let routineInside = true;
       let routineState: NpcActivityState = 'idle';
+      const isSevereWeather =
+        effectiveWeather === 'thunderstorm' ||
+        effectiveWeather === 'heavy_rain' ||
+        effectiveWeather === 'snow' ||
+        effectiveWeather === 'frost';
+
       if (worldTime >= 6.0 && worldTime < 8.5) {
         targetPos.copy(HOME_BOUNDS.kitchenCookPos);
         targetYaw = Math.PI / 2;
         routineInside = true;
         routineState = 'work';
         this.currentActivity = 'Preparing Morning Breakfast';
+      } else if (worldTime >= 8.5 && worldTime < 16.5 && isSevereWeather) {
+        targetPos.copy(HOME_BOUNDS.sofaPartnerSeat);
+        targetYaw = Math.PI;
+        routineInside = true;
+        routineState = 'sit';
+        this.currentActivity = 'Resting Indoors by Hearth';
       } else if (worldTime >= 8.5 && worldTime < 12.5) {
         targetPos.set(14.5, groundHeightAt(14.5, -9.2), -9.2);
         targetYaw = Math.sin(elapsed * 0.2) * 0.5;
@@ -282,6 +297,8 @@ export class PartnerManager {
     }
 
     this.insideHouse = isPointInsideHomestead(this.position.x, this.position.z);
+    this.rig.umbrellaGroup.visible =
+      !this.insideHouse && this.mode !== 'sleeping' && rainIntensity > 0.25;
     updateNpcExpression(this.rig, partnerState.mood, desiredActivityState);
     animateNpcRig(
       this.rig,

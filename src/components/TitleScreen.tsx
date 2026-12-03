@@ -148,8 +148,8 @@ export const TitleScreen: React.FC<Props> = ({
 
             <div>
               <label className="block text-xs text-slate-300 mb-1.5">Graphics Preset</label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['low', 'medium', 'high'] as const).map((p) => (
+              <div className="grid grid-cols-4 gap-1.5">
+                {(['low', 'medium', 'high', 'ultra'] as const).map((p) => (
                   <button
                     key={p}
                     onClick={() => onUpdateSettings({ ...settings, graphicsPreset: p })}
@@ -256,6 +256,8 @@ export const TitleScreen: React.FC<Props> = ({
               <span className="font-mono-num text-amber-300">J / 1-6</span>
               <span>Profile / Social</span>
               <span className="font-mono-num text-amber-300">P / L</span>
+              <span>Seasons / Garden</span>
+              <span className="font-mono-num text-amber-300">V</span>
             </div>
           </div>
         )}

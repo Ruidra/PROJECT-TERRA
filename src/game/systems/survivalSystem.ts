@@ -16,8 +16,11 @@ export function stepSurvivalStats(
   buildings: PlacedBuilding[],
   insulation: number,
   hasLantern: boolean,
+  rainIntensity = 0,
+  windStrength = 0,
+  playerInsideHouse = false,
 ): SurvivalStats {
-  const next = { ...stats };
+  const next = { ...stats, wetness: stats.wetness ?? 0 };
 
   // Stamina drain/regen always feels crisp
   if (isSprinting) {
@@ -31,6 +34,7 @@ export function stepSurvivalStats(
     next.hunger = Math.min(100, next.hunger + dt * 2);
     next.thirst = Math.min(100, next.thirst + dt * 2);
     next.rest = Math.min(100, next.rest + dt * 2);
+    next.wetness = Math.max(0, next.wetness - dt * 15);
     next.temperature = 36.8;
     return next;
   }
@@ -42,19 +46,31 @@ export function stepSurvivalStats(
 
   // Check proximity to warm campfires or shelters
   let nearWarmth = hasLantern ? 2.5 : 0;
-  let nearShelter = false;
+  let nearShelter = playerInsideHouse;
   for (const b of buildings) {
     const def = BUILDINGS[b.type];
     const dist = Math.hypot(playerPos.x - b.position[0], playerPos.z - b.position[2]);
     if (def.providesWarmth && dist < 8.5) nearWarmth += 7.5;
     if (def.allowsRest && dist < 5.5) nearShelter = true;
   }
+  if (playerInsideHouse) {
+    nearWarmth += 4.5;
+  }
 
-  // Body temperature seeks comfortable 36.8°C buffered by insulation + warmth
-  const effectiveEnv = ambientTempC + nearWarmth + insulation * 0.85;
+  // Rain wetness accumulation vs shelter/hearth drying
+  if (!nearShelter && rainIntensity > 0.12) {
+    next.wetness = Math.min(100, next.wetness + dt * (1.8 + rainIntensity * 4.4));
+  } else {
+    const drySpeed = nearWarmth > 4 ? 7.5 : playerInsideHouse ? 4.2 : 1.6 + windStrength * 1.1;
+    next.wetness = Math.max(0, next.wetness - dt * drySpeed);
+  }
+
+  // Body temperature seeks comfortable 36.8°C buffered by insulation, shelter, and wet chill
+  const wetChill = (next.wetness / 100) * (2.6 + windStrength * 2.2);
+  const effectiveEnv = ambientTempC + nearWarmth + insulation * 0.85 - wetChill;
   let targetBodyTemp = 36.8;
   if (effectiveEnv < 15) {
-    targetBodyTemp = 34.4 + (effectiveEnv / 15) * 2.4;
+    targetBodyTemp = 34.2 + Math.max(-2, effectiveEnv / 15) * 2.6;
   } else if (effectiveEnv > 34) {
     targetBodyTemp = 38.2;
   }
@@ -65,7 +81,7 @@ export function stepSurvivalStats(
   }
 
   // Mild penalty only if critically depleted, health regens when well-fed & rested
-  if (next.hunger <= 2 || next.thirst <= 2 || next.temperature < 34.5) {
+  if (next.hunger <= 2 || next.thirst <= 2 || next.temperature < 34.4) {
     next.health = Math.max(5, next.health - dt * 0.65);
   } else if (next.hunger > 55 && next.thirst > 55 && next.rest > 35 && next.health < next.maxHealth) {
     next.health = Math.min(next.maxHealth, next.health + dt * 1.2);

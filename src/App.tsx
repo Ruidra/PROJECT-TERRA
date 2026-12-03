@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimalFarmModal, FarmModalTab } from './components/AnimalFarmModal';
 import { BuildingModal } from './components/BuildingModal';
 import { CharacterModal } from './components/CharacterModal';
 import { CraftingModal } from './components/CraftingModal';
@@ -10,17 +11,26 @@ import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { PartnerModal } from './components/PartnerModal';
 import { PauseModal } from './components/PauseModal';
 import { RelationshipsModal } from './components/RelationshipsModal';
+import { SeasonWeatherModal } from './components/SeasonWeatherModal';
 import { SleepModal } from './components/SleepModal';
 import { StorageModal } from './components/StorageModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldMapModal } from './components/WorldMapModal';
 import { soundEngine } from './game/audio/soundEngine';
+import {
+  ANIMAL_PRODUCT_SELL_VALUES,
+  ANIMAL_SHOP_CATALOG,
+  FARM_ANIMAL_CATALOG,
+  PET_CATALOG,
+} from './game/data/animals';
+import { CROP_DEFINITIONS, CROP_LIST } from './game/data/crops';
 import { BUILDINGS, ITEMS } from './game/data/items';
 import { LORE_POINTS, REGIONS } from './game/data/locations';
 import { computeRelationshipStage, getNpcInterestsLine, NPCS } from './game/data/npcs';
 import { CREATURE_SPECIES, QUESTS } from './game/data/quests';
 import { EngineHudSnapshot, TerraEngine } from './game/engine/TerraEngine';
 import { authorityAdapter } from './game/multiplayer/syncArchitecture';
+import { stepAnimalsSimulation } from './game/systems/animalSystem';
 import {
   executeCraft,
   getRepairCost,
@@ -49,22 +59,36 @@ import {
   evaluateQuests,
 } from './game/systems/survivalSystem';
 import {
+  applyDayRolloverWeather,
+  computeSeasonFromTotalDay,
+  generateForecast,
+  SEASON_CONFIGS,
+} from './game/systems/weatherSystem';
+import {
   ActiveCraftTask,
   BuildingType,
   CraftingRecipe,
   CraftingStationType,
   CreatureSpeciesId,
+  DomesticPet,
   EquipmentSlot,
+  FarmAnimal,
+  FarmAnimalSpeciesId,
   GameSettings,
+  GardenCropId,
+  GardenPlotState,
   NotificationToast,
   PartnerActionKind,
   PartnerBehaviorMode,
+  PetCommandKind,
+  PetSpeciesId,
   PlacedBuilding,
   PlayerPose,
   RegionId,
   SleepPeriodOption,
   TerraSaveData,
 } from './game/types/game';
+import { harvestCropYield, stepGardenPlotsSimulation } from './game/world/garden';
 
 type ActiveModal =
   | null
@@ -77,6 +101,8 @@ type ActiveModal =
   | 'weapons'
   | 'character'
   | 'relationships'
+  | 'animals'
+  | 'weather'
   | 'pause'
   | 'storage';
 
@@ -118,6 +144,12 @@ export default function App() {
     mode: save.family.partner.mode,
   });
   const [playerPose, setPlayerPose] = useState<PlayerPose>('standing');
+  const [animalModalContext, setAnimalModalContext] = useState<{
+    tab: FarmModalTab;
+    petId: string | null;
+    farmId: string | null;
+  }>({ tab: 'pets', petId: null, farmId: null });
+  const [selectedGardenPlotId, setSelectedGardenPlotId] = useState<string | null>(null);
   const [activeBuildType, setActiveBuildType] = useState<BuildingType | null>(null);
   const [activeCraft, setActiveCraft] = useState<ActiveCraftTask | null>(null);
   const [toasts, setToasts] = useState<NotificationToast[]>([]);
@@ -133,7 +165,16 @@ export default function App() {
     periodLabel: 'Morning',
     worldTime: save.worldTime,
     weather: save.weather,
-    ambientTempC: 20,
+    effectiveWeather: save.weatherState.current,
+    season: save.seasonState.season,
+    dayOfSeason: save.seasonState.dayOfSeason,
+    daysPerSeason: save.seasonState.daysPerSeason,
+    year: save.seasonState.year,
+    rainIntensity: save.weatherState.rainIntensity,
+    windKmh: Math.round(save.weatherState.windStrength * 45),
+    wetness: Math.round(save.survival.wetness ?? 0),
+    lightningFlash: 0,
+    ambientTempC: save.weatherState.ambientTempC,
     interactTarget: null,
     buildPreviewValid: true,
     buildPreviewReason: '',
@@ -361,6 +402,32 @@ export default function App() {
         setPartnerModalOpen(true);
         engineRef.current?.setPaused(true);
       },
+      onInteractAnimal: (kind, id) => {
+        setAnimalModalContext({
+          tab: kind === 'pet' ? 'pets' : 'farm',
+          petId: kind === 'pet' ? id : null,
+          farmId: kind === 'farm_animal' ? id : null,
+        });
+        setActiveModal('animals');
+        engineRef.current?.setPaused(true);
+      },
+      onInteractGardenPlot: (plotId) => {
+        setSelectedGardenPlotId(plotId);
+        setActiveModal('weather');
+        engineRef.current?.setPaused(true);
+      },
+      onOpenFarmModal: (initialTab = 'farm') => {
+        setAnimalModalContext({ tab: initialTab, petId: null, farmId: null });
+        setActiveModal('animals');
+        engineRef.current?.setPaused(true);
+      },
+      onSyncAnimalsRuntime: (pets, farmAnimals, farm) => {
+        setSave((prev) => {
+          const next = { ...prev, pets, farmAnimals, farm };
+          saveRef.current = next;
+          return next;
+        });
+      },
       onOpenSleepModal: () => {
         setSleepModalOpen(true);
         engineRef.current?.setPaused(true);
@@ -371,16 +438,63 @@ export default function App() {
       onCompleteSleep: (wakeTime, dayDelta, restGain) => {
         commitSave((prev) => {
           const hpBoost = prev.home.bedQuality >= 3 ? 35 : prev.home.bedQuality === 2 ? 22 : 12;
+          const sleptHours =
+            dayDelta * 24 + wakeTime - prev.worldTime > 0
+              ? dayDelta * 24 + wakeTime - prev.worldTime
+              : 8;
+          const nextDay = prev.dayCount + dayDelta;
+          const roll =
+            dayDelta > 0
+              ? applyDayRolloverWeather(
+                  prev.weatherState,
+                  prev.dayCount,
+                  nextDay,
+                  prev.settings.daysPerSeason,
+                )
+              : {
+                  seasonState: prev.seasonState,
+                  weatherState: prev.weatherState,
+                  seasonChanged: false,
+                };
+          if (roll.seasonChanged) {
+            const sName = SEASON_CONFIGS[roll.seasonState.season].name;
+            pushToast(`New Season: ${sName}`, SEASON_CONFIGS[roll.seasonState.season].tagline, 'discovery');
+          }
+          const nextPlots = prev.gardenPlots.map((p) => ({ ...p }));
+          stepGardenPlotsSimulation(
+            nextPlots,
+            roll.weatherState,
+            roll.seasonState,
+            prev.buildings,
+            Math.max(2, sleptHours),
+          );
+          const steppedAnimals = stepAnimalsSimulation(
+            prev.pets,
+            prev.farmAnimals,
+            prev.farm,
+            Math.max(2, sleptHours),
+            nextDay,
+            false,
+            roll.weatherState.ambientTempC,
+          );
           return {
             ...prev,
             worldTime: wakeTime,
-            dayCount: prev.dayCount + dayDelta,
+            dayCount: nextDay,
+            weather: roll.weatherState.current,
+            weatherState: roll.weatherState,
+            seasonState: roll.seasonState,
+            gardenPlots: nextPlots,
+            pets: steppedAnimals.pets,
+            farmAnimals: steppedAnimals.farmAnimals,
+            farm: steppedAnimals.farm,
             survival: {
               ...prev.survival,
               rest: Math.max(prev.survival.rest, restGain),
               stamina: prev.survival.maxStamina,
               health: Math.min(prev.survival.maxHealth, prev.survival.health + hpBoost),
               temperature: 37.0,
+              wetness: 0,
             },
           };
         });
@@ -454,6 +568,12 @@ export default function App() {
             return null;
           }
           if (m === 'craft') setCraftStation('pocket');
+          if (m === 'animals') {
+            setAnimalModalContext({ tab: 'pets', petId: null, farmId: null });
+          }
+          if (m === 'weather') {
+            setSelectedGardenPlotId(null);
+          }
           engineRef.current?.setPaused(true);
           return m;
         });
@@ -467,12 +587,23 @@ export default function App() {
       onRemoveBuildingRequested: (bId) => {
         handleRemoveBuilding(bId);
       },
-      onSurvivalTick: (nextSurvival, nextTime, nextWeather, dayRollover) => {
+      onSurvivalTick: (
+        nextSurvival,
+        nextTime,
+        nextWeatherState,
+        nextSeasonState,
+        effectiveWeather,
+        gardenPlots,
+        dayRollover,
+      ) => {
         setSave((prev) => ({
           ...prev,
           survival: nextSurvival,
           worldTime: nextTime,
-          weather: nextWeather,
+          weather: effectiveWeather,
+          weatherState: nextWeatherState,
+          seasonState: nextSeasonState,
+          gardenPlots,
           dayCount: dayRollover ? prev.dayCount + 1 : prev.dayCount,
         }));
       },
@@ -830,12 +961,31 @@ export default function App() {
       setActiveBuildType(null);
       engineRef.current?.setBuildMode(null);
 
+      const addedPlots: GardenPlotState[] =
+        type === 'garden_plot'
+          ? [
+              ...prev.gardenPlots,
+              {
+                id: `plot_${building.id}`,
+                position: pos,
+                cropId: null,
+                growthProgress: 0,
+                soilMoisture: 60,
+                wateredToday: false,
+                protectedByGreenhouse: false,
+                stormDamaged: false,
+                plantedDay: null,
+              },
+            ]
+          : prev.gardenPlots;
+
       return {
         ...prev,
         xp: lvl.xp,
         level: lvl.level,
         inventory: nextInv,
         buildings: [...prev.buildings, building],
+        gardenPlots: addedPlots,
         questProgress: {
           ...prev.questProgress,
           builtCount: prev.questProgress.builtCount + 1,
@@ -865,6 +1015,10 @@ export default function App() {
         ...prev,
         inventory: nextInv,
         buildings: prev.buildings.filter((b) => b.id !== buildingId),
+        gardenPlots:
+          target.type === 'garden_plot'
+            ? prev.gardenPlots.filter((p) => p.id !== `plot_${buildingId}`)
+            : prev.gardenPlots,
       };
     });
   };
@@ -903,11 +1057,30 @@ export default function App() {
     saveStandaloneSettings(nextSettings);
     soundEngine.applySettings(nextSettings);
     commitSave(
-      (prev) => ({
-        ...prev,
-        settings: nextSettings,
-        survival: { ...prev.survival, enabled: nextSettings.survivalEnabled },
-      }),
+      (prev) => {
+        const seasonLengthChanged = nextSettings.daysPerSeason !== prev.settings.daysPerSeason;
+        const nextSeasonState = seasonLengthChanged
+          ? computeSeasonFromTotalDay(prev.dayCount, nextSettings.daysPerSeason)
+          : prev.seasonState;
+        const nextWeatherState = seasonLengthChanged
+          ? {
+              ...prev.weatherState,
+              forecast: generateForecast(
+                nextSeasonState,
+                prev.dayCount,
+                prev.weatherState.current,
+                7,
+              ),
+            }
+          : prev.weatherState;
+        return {
+          ...prev,
+          settings: nextSettings,
+          seasonState: nextSeasonState,
+          weatherState: nextWeatherState,
+          survival: { ...prev.survival, enabled: nextSettings.survivalEnabled },
+        };
+      },
       false,
     );
   };
@@ -1307,6 +1480,802 @@ export default function App() {
       : `Thank you for this ${def?.name ?? 'gift'}—you always know how to brighten my day.`;
   };
 
+  // ============================================================
+  // Phase 1: Pets, Adoption, Farm Animals & Produce Economy
+  // ============================================================
+
+  const handlePetAction = (
+    petId: string,
+    action: 'pet' | 'feed' | 'water' | 'play' | 'follow' | 'sit' | 'routine' | 'vet',
+  ) => {
+    const targetPet = saveRef.current.pets.find((p) => p.id === petId);
+    if (!targetPet) return;
+    soundEngine.playPetSound(targetPet.species);
+
+    commitSave((prev) => {
+      const pet = prev.pets.find((p) => p.id === petId);
+      if (!pet) return prev;
+      let nextInv = [...prev.inventory];
+      let nextCredits = prev.credits;
+      let nextPet = { ...pet };
+
+      if (action === 'pet') {
+        nextPet.happiness = Math.min(100, pet.happiness + 14);
+        nextPet.friendship = Math.min(100, pet.friendship + 7);
+        pushToast('Happy Companion', `${pet.name} loved the affection!`, 'success');
+      } else if (action === 'feed') {
+        const favs = PET_CATALOG[pet.species].favoriteFoodIds;
+        const foodPool = [...favs, 'pet_kibble', 'berries', 'animal_treat', 'cooked_ration'];
+        const matchId = foodPool.find((fid) =>
+          nextInv.some((slot) => slot && slot.itemId === fid && slot.quantity > 0),
+        );
+        if (!matchId) {
+          pushToast('No Pet Food', 'Carry Pet Kibble, Bird Seed, Treats, or Berries to feed.', 'warning');
+          return prev;
+        }
+        const rem = removeItemsFromInventory(nextInv, [{ itemId: matchId, quantity: 1 }]);
+        nextInv = rem.nextInventory;
+        const isTreat = matchId === 'animal_treat';
+        nextPet.hunger = Math.min(100, pet.hunger + (isTreat ? 35 : 42));
+        nextPet.happiness = Math.min(100, pet.happiness + (isTreat ? 18 : 10));
+        nextPet.friendship = Math.min(100, pet.friendship + (isTreat ? 10 : 5));
+        pushToast('Pet Fed', `${pet.name} enjoyed ${ITEMS[matchId]?.name}!`, 'success');
+      } else if (action === 'water') {
+        nextPet.thirst = 100;
+        nextPet.happiness = Math.min(100, pet.happiness + 6);
+        pushToast('Hydrated', `${pet.name} drank fresh water.`, 'success');
+      } else if (action === 'play') {
+        const hasToy = nextInv.some(
+          (slot) =>
+            slot &&
+            (slot.itemId === 'pet_ball' ||
+              slot.itemId === 'feather_wand' ||
+              slot.itemId === 'chew_bone'),
+        );
+        nextPet.happiness = Math.min(100, pet.happiness + (hasToy ? 22 : 12));
+        nextPet.friendship = Math.min(100, pet.friendship + (hasToy ? 9 : 4));
+        nextPet.energy = Math.max(10, pet.energy - 10);
+        pushToast(
+          hasToy ? 'Toy Playtime!' : 'Playful Romp',
+          `${pet.name} had a joyful play session!`,
+          'success',
+        );
+      } else if (action === 'follow') {
+        const nextMode = pet.mode === 'follow' ? 'routine' : 'follow';
+        nextPet.mode = nextMode;
+        nextPet.routineLabel =
+          nextMode === 'follow' ? 'Walking Beside You' : 'Playing in Homestead Yard';
+        pushToast(
+          nextMode === 'follow' ? 'Walking Together' : 'At Homestead',
+          nextMode === 'follow'
+            ? `${pet.name} is following beside you.`
+            : `${pet.name} returned to Homestead routine.`,
+          'info',
+        );
+      } else if (action === 'sit') {
+        const nextMode = pet.mode === 'sit' ? 'routine' : 'sit';
+        nextPet.mode = nextMode;
+        nextPet.routineLabel =
+          nextMode === 'sit' ? 'Waiting Obediently' : 'Playing in Homestead Yard';
+      } else if (action === 'routine') {
+        nextPet.mode = 'routine';
+        nextPet.routineLabel = 'Playing in Homestead Yard';
+      } else if (action === 'vet') {
+        if (prev.credits < 15) {
+          pushToast('Insufficient Credits', 'Veterinary checkup costs 15 TC.', 'warning');
+          return prev;
+        }
+        nextCredits -= 15;
+        nextPet.health = 100;
+        nextPet.energy = 100;
+        nextPet.happiness = Math.min(100, pet.happiness + 15);
+        nextPet.healthStatus = 'healthy';
+        pushToast('Vet Checkup Complete', `${pet.name} is in peak health!`, 'success');
+      }
+
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 10);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        credits: nextCredits,
+        inventory: nextInv,
+        pets: prev.pets.map((p) => (p.id === petId ? nextPet : p)),
+      };
+    });
+  };
+
+  const handleTrainPet = (petId: string, command: PetCommandKind) => {
+    const targetPet = saveRef.current.pets.find((p) => p.id === petId);
+    if (!targetPet) return;
+    soundEngine.playPetSound(targetPet.species);
+
+    commitSave((prev) => {
+      const pet = prev.pets.find((p) => p.id === petId);
+      if (!pet) return prev;
+      const alreadyKnown = pet.learnedCommands.includes(command);
+      const learnedCommands = alreadyKnown
+        ? pet.learnedCommands
+        : [...pet.learnedCommands, command];
+      const nextPet: DomesticPet = {
+        ...pet,
+        learnedCommands,
+        trainedLevel: Math.min(10, pet.trainedLevel + (alreadyKnown ? 0 : 1)),
+        friendship: Math.min(100, pet.friendship + 6),
+        happiness: Math.min(100, pet.happiness + 8),
+        energy: Math.max(10, pet.energy - 6),
+        mode: command === 'sit' || command === 'stay' ? command : command === 'follow' ? 'follow' : pet.mode,
+      };
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 20);
+      pushToast(
+        alreadyKnown ? 'Trick Practiced!' : 'New Command Learned!',
+        `${pet.name} mastered "${command}"!`,
+        'discovery',
+      );
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        pets: prev.pets.map((p) => (p.id === petId ? nextPet : p)),
+      };
+    });
+  };
+
+  const handleRenamePet = (petId: string, nextName: string) => {
+    commitSave((prev) => ({
+      ...prev,
+      pets: prev.pets.map((p) => (p.id === petId ? { ...p, name: nextName } : p)),
+    }));
+    pushToast('Pet Renamed', `Now known as ${nextName}`, 'info');
+  };
+
+  const handleAdoptPet = (species: PetSpeciesId, breedIdx: number, customName: string) => {
+    const cat = PET_CATALOG[species];
+    const breed = cat.breeds[breedIdx] ?? cat.breeds[0];
+    commitSave((prev) => {
+      if (prev.pets.length >= 6) {
+        pushToast('Homestead Full', 'You can adopt up to 6 pet companions.', 'warning');
+        return prev;
+      }
+      if (prev.credits < cat.adoptCost) {
+        pushToast('Insufficient Credits', `Adopting a ${cat.label} costs ${cat.adoptCost} TC.`, 'warning');
+        return prev;
+      }
+      const name = customName || `${breed.name.split(' ')[0]}`;
+      const newPet: DomesticPet = {
+        id: createUid('pet'),
+        species,
+        breed: breed.name,
+        name,
+        colorHex: breed.colorHex,
+        accentHex: breed.accentHex,
+        ageDays: 1,
+        happiness: 90,
+        hunger: 88,
+        thirst: 90,
+        energy: 95,
+        health: 100,
+        healthStatus: 'healthy',
+        friendship: 50,
+        personality: cat.personalities[prev.pets.length % cat.personalities.length],
+        routineLabel: 'Exploring Homestead Porch',
+        mode: 'routine',
+        trainedLevel: 1,
+        learnedCommands: ['sit'],
+        position: [-2.4 + (prev.pets.length % 3) * 1.1, 1.65, 14.4],
+        yaw: 0,
+      };
+      soundEngine.playPetSound(species);
+      soundEngine.playDiscovery();
+      pushToast('New Pet Adopted!', `${name} (${breed.name}) joined your Homestead!`, 'discovery');
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 40);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        credits: prev.credits - cat.adoptCost,
+        pets: [...prev.pets, newPet],
+      };
+    });
+  };
+
+  const handleBuyAnimalShopItem = (itemId: string) => {
+    const entry = ANIMAL_SHOP_CATALOG.find((x) => x.itemId === itemId);
+    const def = ITEMS[itemId];
+    if (!entry || !def) return;
+
+    commitSave((prev) => {
+      if (prev.credits < entry.buyPrice) {
+        pushToast('Insufficient Credits', `Need ${entry.buyPrice} TC for ${def.name}.`, 'warning');
+        return prev;
+      }
+      const res = addItemToInventory(
+        prev.inventory,
+        itemId,
+        1,
+        getTotalSlots(prev.equipment),
+      );
+      if (res.added === 0) {
+        pushToast('Backpack Full', 'Make space in your backpack first.', 'warning');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      pushToast('Purchased', `${def.name} (-${entry.buyPrice} TC)`, 'success');
+      return {
+        ...prev,
+        credits: prev.credits - entry.buyPrice,
+        inventory: res.nextInventory,
+      };
+    });
+  };
+
+  const handleBuyFarmAnimal = (
+    species: FarmAnimalSpeciesId,
+    variantIdx: number,
+    customName: string,
+  ) => {
+    const spec = FARM_ANIMAL_CATALOG[species];
+    const variant = spec.variants[variantIdx] ?? spec.variants[0];
+    commitSave((prev) => {
+      if (prev.farmAnimals.length >= 14) {
+        pushToast('Pasture Full', 'Maximum 14 farm animals in Green Valley Pasture.', 'warning');
+        return prev;
+      }
+      if (prev.credits < spec.buyPrice) {
+        pushToast('Insufficient Credits', `${spec.label} costs ${spec.buyPrice} TC.`, 'warning');
+        return prev;
+      }
+      const name = customName || `${spec.label} #${prev.farmAnimals.length + 1}`;
+      const newAnimal: FarmAnimal = {
+        id: createUid('livestock'),
+        species,
+        name,
+        variant: variant.name,
+        colorHex: variant.colorHex,
+        accentHex: variant.accentHex,
+        ageDays: spec.matureAgeDays,
+        isYoung: false,
+        happiness: 85,
+        hunger: 85,
+        thirst: 85,
+        energy: 90,
+        cleanliness: 92,
+        health: 100,
+        friendship: 45,
+        productReady: false,
+        productCooldownHours: Math.max(3, Math.round(spec.productIntervalHours * 0.5)),
+        lastProductDay: prev.dayCount,
+        position: [1.0 + (prev.farmAnimals.length % 5) * 1.4, 1.55, 26.5 + (prev.farmAnimals.length % 3) * 1.5],
+        yaw: 0.4,
+      };
+      soundEngine.playFarmSound(species);
+      soundEngine.playDiscovery();
+      pushToast('Livestock Added!', `${name} (${spec.label}) arrived in the pasture!`, 'discovery');
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 35);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        credits: prev.credits - spec.buyPrice,
+        farmAnimals: [...prev.farmAnimals, newAnimal],
+      };
+    });
+  };
+
+  const handleFarmAnimalAction = (
+    animalId: string,
+    action: 'collect' | 'brush' | 'feed' | 'water' | 'sell',
+  ) => {
+    const cur = saveRef.current.farmAnimals.find((a) => a.id === animalId);
+    if (!cur) return;
+    soundEngine.playFarmSound(cur.species);
+
+    commitSave((prev) => {
+      const animal = prev.farmAnimals.find((a) => a.id === animalId);
+      if (!animal) return prev;
+      const spec = FARM_ANIMAL_CATALOG[animal.species];
+
+      if (action === 'sell') {
+        soundEngine.playCraftSuccess();
+        pushToast('Livestock Sold', `${animal.name} sold for +${spec.sellPrice} TC`, 'success');
+        return {
+          ...prev,
+          credits: prev.credits + spec.sellPrice,
+          farmAnimals: prev.farmAnimals.filter((a) => a.id !== animalId),
+          farm: {
+            ...prev.farm,
+            totalEarnedCredits: prev.farm.totalEarnedCredits + spec.sellPrice,
+          },
+        };
+      }
+
+      let nextInv = [...prev.inventory];
+      let nextStorage = [...prev.farm.storage];
+      let nextAnimal = { ...animal };
+      let collectedCount = 0;
+
+      if (action === 'collect') {
+        if (!animal.productReady || animal.isYoung || !spec.productItemId) {
+          pushToast('Not Ready Yet', `${animal.name}'s ${spec.productLabel} is still producing.`, 'info');
+          return prev;
+        }
+        const maxSlots = getTotalSlots(prev.equipment);
+        const invRes = addItemToInventory(nextInv, spec.productItemId, 1, maxSlots);
+        if (invRes.added > 0) {
+          nextInv = invRes.nextInventory;
+        } else {
+          const stRes = addItemToInventory(nextStorage, spec.productItemId, 1, 16);
+          if (stRes.added === 0) {
+            pushToast('Storage Full', 'Free up Backpack or Farm Crate slots.', 'warning');
+            return prev;
+          }
+          nextStorage = stRes.nextInventory;
+        }
+        nextAnimal.productReady = false;
+        nextAnimal.productCooldownHours = spec.productIntervalHours;
+        nextAnimal.friendship = Math.min(100, animal.friendship + 5);
+        collectedCount = 1;
+        soundEngine.playCraftSuccess();
+        pushToast('Produce Collected!', `+1 ${ITEMS[spec.productItemId]?.name} from ${animal.name}`, 'success');
+      } else if (action === 'brush') {
+        nextAnimal.cleanliness = 100;
+        nextAnimal.happiness = Math.min(100, animal.happiness + 14);
+        nextAnimal.friendship = Math.min(100, animal.friendship + 6);
+        pushToast('Groomed', `${animal.name} is clean and happy!`, 'success');
+      } else if (action === 'feed') {
+        const hasHay = nextInv.some((s) => s && s.itemId === 'fresh_hay' && s.quantity > 0);
+        const hasLeaves = nextInv.some((s) => s && s.itemId === 'leaves' && s.quantity > 0);
+        const feedItem = hasHay ? 'fresh_hay' : hasLeaves ? 'leaves' : null;
+        if (!feedItem) {
+          pushToast('No Feed in Backpack', 'Carry Fresh Hay or Leaves, or fill the Pasture Trough.', 'warning');
+          return prev;
+        }
+        nextInv = removeItemsFromInventory(nextInv, [{ itemId: feedItem, quantity: 1 }]).nextInventory;
+        nextAnimal.hunger = Math.min(100, animal.hunger + (feedItem === 'fresh_hay' ? 45 : 28));
+        nextAnimal.happiness = Math.min(100, animal.happiness + 10);
+        pushToast('Hand-Fed', `${animal.name} enjoyed ${ITEMS[feedItem]?.name}.`, 'success');
+      } else if (action === 'water') {
+        nextAnimal.thirst = 100;
+        nextAnimal.happiness = Math.min(100, animal.happiness + 6);
+        pushToast('Watered', `${animal.name} is refreshed.`, 'success');
+      }
+
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 12);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        inventory: nextInv,
+        farmAnimals: prev.farmAnimals.map((a) => (a.id === animalId ? nextAnimal : a)),
+        farm: {
+          ...prev.farm,
+          storage: nextStorage,
+          totalProductsCollected: prev.farm.totalProductsCollected + collectedCount,
+        },
+      };
+    });
+  };
+
+  const handleBreedLivestock = (species: FarmAnimalSpeciesId) => {
+    const spec = FARM_ANIMAL_CATALOG[species];
+    commitSave((prev) => {
+      if (prev.farmAnimals.length >= 14) {
+        pushToast('Pasture Full', 'Pasture has reached 14 livestock capacity.', 'warning');
+        return prev;
+      }
+      const parents = prev.farmAnimals.filter(
+        (a) => a.species === species && !a.isYoung && a.health >= 65 && a.happiness >= 65,
+      );
+      if (parents.length < 2) {
+        pushToast('Cannot Raise Young', 'Need 2 healthy, happy adults of this species.', 'warning');
+        return prev;
+      }
+      const variant = parents[0];
+      const offspring: FarmAnimal = {
+        id: createUid('young'),
+        species,
+        name: `Little ${variant.name.split(' ')[0]}`,
+        variant: variant.variant,
+        colorHex: variant.colorHex,
+        accentHex: variant.accentHex,
+        ageDays: 0,
+        isYoung: true,
+        happiness: 95,
+        hunger: 90,
+        thirst: 90,
+        energy: 95,
+        cleanliness: 95,
+        health: 100,
+        friendship: 65,
+        productReady: false,
+        productCooldownHours: spec.productIntervalHours,
+        lastProductDay: prev.dayCount,
+        position: [parents[0].position[0] + 0.6, 1.55, parents[0].position[2] + 0.6],
+        yaw: 0,
+      };
+      soundEngine.playFarmSound(species);
+      soundEngine.playDiscovery();
+      pushToast('New Young Livestock!', `A young ${spec.label} joined the pasture!`, 'discovery');
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 45);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        farmAnimals: [...prev.farmAnimals, offspring],
+      };
+    });
+  };
+
+  const handleFarmFacilityAction = (
+    action:
+      | 'refill_feed_hay'
+      | 'refill_feed_credits'
+      | 'refill_water'
+      | 'clean_shelter'
+      | 'collect_all'
+      | 'vet_all',
+  ) => {
+    commitSave((prev) => {
+      if (action === 'refill_feed_hay') {
+        const rem = removeItemsFromInventory(prev.inventory, [{ itemId: 'fresh_hay', quantity: 1 }]);
+        if (!rem.ok) {
+          pushToast('No Fresh Hay', 'Buy Fresh Hay in the Pet Shop or refill using 12 TC.', 'warning');
+          return prev;
+        }
+        soundEngine.playCraftSuccess();
+        pushToast('Feed Trough Filled', 'Pasture Feed Trough topped up to 100%.', 'success');
+        return {
+          ...prev,
+          inventory: rem.nextInventory,
+          farm: { ...prev.farm, feedTroughLevel: 100 },
+        };
+      }
+
+      if (action === 'refill_feed_credits') {
+        if (prev.credits < 12) {
+          pushToast('Insufficient Credits', 'Need 12 TC to order hay delivery.', 'warning');
+          return prev;
+        }
+        soundEngine.playCraftSuccess();
+        pushToast('Hay Delivered', 'Pasture Feed Trough topped up to 100%.', 'success');
+        return {
+          ...prev,
+          credits: prev.credits - 12,
+          farm: { ...prev.farm, feedTroughLevel: 100 },
+        };
+      }
+
+      if (action === 'refill_water') {
+        soundEngine.playCraftSuccess();
+        pushToast('Water Trough Refilled', 'Fresh valley water poured into trough.', 'success');
+        return { ...prev, farm: { ...prev.farm, waterTroughLevel: 100 } };
+      }
+
+      if (action === 'clean_shelter') {
+        soundEngine.playCraftSuccess();
+        pushToast('Barn & Coop Cleaned', 'Shelters spotless (+100% Cleanliness)!', 'success');
+        return {
+          ...prev,
+          farm: { ...prev.farm, shelterCleanliness: 100 },
+          farmAnimals: prev.farmAnimals.map((a) => ({ ...a, cleanliness: 100 })),
+        };
+      }
+
+      if (action === 'vet_all') {
+        if (prev.credits < 25) {
+          pushToast('Insufficient Credits', 'Full Homestead Vet visit costs 25 TC.', 'warning');
+          return prev;
+        }
+        soundEngine.playCraftSuccess();
+        pushToast('All Animals Healed!', 'Every pet and farm animal is at 100% health.', 'discovery');
+        return {
+          ...prev,
+          credits: prev.credits - 25,
+          pets: prev.pets.map((p) => ({
+            ...p,
+            health: 100,
+            energy: 100,
+            healthStatus: 'healthy',
+          })),
+          farmAnimals: prev.farmAnimals.map((a) => ({
+            ...a,
+            health: 100,
+            energy: 100,
+          })),
+        };
+      }
+
+      // collect_all
+      let nextInv = [...prev.inventory];
+      let nextStorage = [...prev.farm.storage];
+      const maxSlots = getTotalSlots(prev.equipment);
+      let collected = 0;
+      const nextAnimals = prev.farmAnimals.map((a) => {
+        const spec = FARM_ANIMAL_CATALOG[a.species];
+        if (!a.productReady || a.isYoung || !spec.productItemId) return a;
+        const rInv = addItemToInventory(nextInv, spec.productItemId, 1, maxSlots);
+        if (rInv.added > 0) {
+          nextInv = rInv.nextInventory;
+        } else {
+          const rSt = addItemToInventory(nextStorage, spec.productItemId, 1, 16);
+          if (rSt.added === 0) return a;
+          nextStorage = rSt.nextInventory;
+        }
+        collected += 1;
+        return {
+          ...a,
+          productReady: false,
+          productCooldownHours: spec.productIntervalHours,
+        };
+      });
+
+      if (collected === 0) {
+        pushToast('Nothing Collected', 'No ready produce or storage is full.', 'info');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      const lvl = applyXpAndLevel(prev.xp, prev.level, collected * 15);
+      pushToast('Harvest Collected!', `Collected ${collected} fresh animal product(s).`, 'discovery');
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        inventory: nextInv,
+        farmAnimals: nextAnimals,
+        farm: {
+          ...prev.farm,
+          storage: nextStorage,
+          totalProductsCollected: prev.farm.totalProductsCollected + collected,
+        },
+      };
+    });
+  };
+
+  const handleTransferToFarmStorage = (playerIdx: number) => {
+    commitSave((prev) => {
+      const item = prev.inventory[playerIdx];
+      if (!item) return prev;
+      const res = addExistingInstanceToInventory(prev.farm.storage, item, 16);
+      if (!res.placed) {
+        pushToast('Farm Crate Full', 'Sell or take items from Farm Crate first.', 'warning');
+        return prev;
+      }
+      const nextInv = [...prev.inventory];
+      nextInv[playerIdx] = null;
+      return {
+        ...prev,
+        inventory: nextInv,
+        farm: { ...prev.farm, storage: res.nextInventory },
+      };
+    });
+  };
+
+  const handleTransferFromFarmStorage = (storageIdx: number) => {
+    commitSave((prev) => {
+      const item = prev.farm.storage[storageIdx];
+      if (!item) return prev;
+      const res = addExistingInstanceToInventory(
+        prev.inventory,
+        item,
+        getTotalSlots(prev.equipment),
+      );
+      if (!res.placed) {
+        pushToast('Backpack Full', 'Make room in your backpack first.', 'warning');
+        return prev;
+      }
+      const nextSt = [...prev.farm.storage];
+      nextSt[storageIdx] = null;
+      return {
+        ...prev,
+        inventory: res.nextInventory,
+        farm: { ...prev.farm, storage: nextSt },
+      };
+    });
+  };
+
+  const handleSellFromFarmStorage = (storageIdx: number) => {
+    commitSave((prev) => {
+      const item = prev.farm.storage[storageIdx];
+      if (!item) return prev;
+      const unitVal = ANIMAL_PRODUCT_SELL_VALUES[item.itemId] ?? 5;
+      const earned = unitVal * item.quantity;
+      const nextSt = [...prev.farm.storage];
+      nextSt[storageIdx] = null;
+      soundEngine.playCraftSuccess();
+      pushToast('Sold Produce', `Earned +${earned} TC`, 'success');
+      return {
+        ...prev,
+        credits: prev.credits + earned,
+        farm: {
+          ...prev.farm,
+          storage: nextSt,
+          totalEarnedCredits: prev.farm.totalEarnedCredits + earned,
+        },
+      };
+    });
+  };
+
+  const handleSellAllProduce = () => {
+    commitSave((prev) => {
+      let earned = 0;
+      const nextSt = prev.farm.storage.map((it) => {
+        if (!it) return null;
+        const val = ANIMAL_PRODUCT_SELL_VALUES[it.itemId];
+        if (!val) return it;
+        earned += val * it.quantity;
+        return null;
+      });
+      const nextInv = prev.inventory.map((it) => {
+        if (!it) return null;
+        const val = ANIMAL_PRODUCT_SELL_VALUES[it.itemId];
+        if (!val) return it;
+        earned += val * it.quantity;
+        return null;
+      });
+      if (earned === 0) {
+        pushToast('No Animal Produce', 'Collect Eggs, Milk, Wool, or Truffles to sell.', 'info');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      pushToast('Market Sale Complete!', `Sold all animal products for +${earned} TC`, 'discovery');
+      return {
+        ...prev,
+        credits: prev.credits + earned,
+        inventory: nextInv,
+        farm: {
+          ...prev.farm,
+          storage: nextSt,
+          totalEarnedCredits: prev.farm.totalEarnedCredits + earned,
+        },
+      };
+    });
+  };
+
+  // ============================================================
+  // Phase 2: Homestead Gardening & Seasonal Seed Economy
+  // ============================================================
+
+  const handlePlantCrop = (plotId: string, cropId: GardenCropId) => {
+    const def = CROP_DEFINITIONS[cropId];
+    commitSave((prev) => {
+      const rem = removeItemsFromInventory(prev.inventory, [{ itemId: def.seedItemId, quantity: 1 }]);
+      if (!rem.ok) {
+        pushToast('Missing Seed', `Buy ${def.name} seeds in the Garden Market first.`, 'warning');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      pushToast('Crop Planted', `${def.name} sown in Garden Plot.`, 'success');
+      return {
+        ...prev,
+        inventory: rem.nextInventory,
+        gardenPlots: prev.gardenPlots.map((p) =>
+          p.id === plotId
+            ? {
+                ...p,
+                cropId,
+                growthProgress: 0,
+                stormDamaged: false,
+                plantedDay: prev.dayCount,
+              }
+            : p,
+        ),
+      };
+    });
+  };
+
+  const handleWaterPlot = (plotId: string) => {
+    soundEngine.playUiClick();
+    commitSave((prev) => ({
+      ...prev,
+      gardenPlots: prev.gardenPlots.map((p) =>
+        p.id === plotId ? { ...p, soilMoisture: 100, wateredToday: true } : p,
+      ),
+    }));
+    pushToast('Soil Watered', 'Garden plot moisture restored to 100%.', 'success');
+  };
+
+  const handleHarvestPlot = (plotId: string) => {
+    commitSave((prev) => {
+      const target = prev.gardenPlots.find((p) => p.id === plotId);
+      if (!target || !target.cropId || target.growthProgress < 99 || target.stormDamaged) {
+        return prev;
+      }
+      const def = CROP_DEFINITIONS[target.cropId];
+      const qty = harvestCropYield(target.cropId);
+      const maxSlots = getTotalSlots(prev.equipment);
+      const res = addItemToInventory(prev.inventory, def.harvestItemId, qty, maxSlots);
+      if (res.added === 0) {
+        pushToast('Backpack Full', 'Free up inventory slots before harvesting.', 'warning');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 25);
+      pushToast('Harvested!', `Collected ${res.added}x ${def.name} (+25 XP)`, 'discovery');
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        inventory: res.nextInventory,
+        gardenPlots: prev.gardenPlots.map((p) =>
+          p.id === plotId
+            ? {
+                ...p,
+                cropId: null,
+                growthProgress: 0,
+                stormDamaged: false,
+                plantedDay: null,
+              }
+            : p,
+        ),
+      };
+    });
+  };
+
+  const handleRepairPlot = (plotId: string) => {
+    soundEngine.playCraftSuccess();
+    commitSave((prev) => ({
+      ...prev,
+      gardenPlots: prev.gardenPlots.map((p) =>
+        p.id === plotId
+          ? { ...p, stormDamaged: false, soilMoisture: Math.max(55, p.soilMoisture) }
+          : p,
+      ),
+    }));
+    pushToast('Crop Tended', 'Cleared storm debris; crop resumed growing.', 'success');
+  };
+
+  const handleBuySeed = (cropId: GardenCropId, qty: number) => {
+    const def = CROP_DEFINITIONS[cropId];
+    const cost = def.seedCostCredits * qty;
+    commitSave((prev) => {
+      if (prev.credits < cost) {
+        pushToast('Insufficient Credits', `Need ${cost} TC for ${qty}x seeds.`, 'warning');
+        return prev;
+      }
+      const maxSlots = getTotalSlots(prev.equipment);
+      const res = addItemToInventory(prev.inventory, def.seedItemId, qty, maxSlots);
+      if (res.added === 0) {
+        pushToast('Backpack Full', 'Make room in your inventory first.', 'warning');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      pushToast('Seeds Purchased', `+${res.added} ${def.name} Seed(s)`, 'success');
+      return {
+        ...prev,
+        credits: prev.credits - cost,
+        inventory: res.nextInventory,
+      };
+    });
+  };
+
+  const handleSellHarvestedCrops = () => {
+    const harvestLookup = new Map<string, number>();
+    for (const crop of CROP_LIST) {
+      harvestLookup.set(crop.harvestItemId, crop.harvestSellCredits);
+    }
+    commitSave((prev) => {
+      let earned = 0;
+      const nextInv = prev.inventory.map((slot) => {
+        if (!slot) return null;
+        const unitVal = harvestLookup.get(slot.itemId);
+        if (!unitVal) return slot;
+        earned += unitVal * slot.quantity;
+        return null;
+      });
+      if (earned === 0) {
+        pushToast('No Harvested Crops', 'Harvest ripe seasonal crops from your garden first.', 'info');
+        return prev;
+      }
+      soundEngine.playCraftSuccess();
+      pushToast('Produce Sold!', `Earned +${earned} TC from seasonal crops.`, 'discovery');
+      return {
+        ...prev,
+        credits: prev.credits + earned,
+        inventory: nextInv,
+      };
+    });
+  };
+
   const startContinue = () => {
     soundEngine.unlock(save.settings);
     const loaded = loadSavedGame() ?? save;
@@ -1373,6 +2342,12 @@ export default function App() {
           onSelectHotbar={handleSelectHotbar}
           onOpenModal={(m) => {
             if (m === 'craft') setCraftStation('pocket');
+            if (m === 'animals') {
+              setAnimalModalContext({ tab: 'pets', petId: null, farmId: null });
+            }
+            if (m === 'weather') {
+              setSelectedGardenPlotId(null);
+            }
             setActiveModal(m);
           }}
           onToggleMute={() =>
@@ -1514,6 +2489,51 @@ export default function App() {
         />
       )}
 
+      {activeModal === 'animals' && (
+        <AnimalFarmModal
+          save={save}
+          initialTab={animalModalContext.tab}
+          initialSelectedPetId={animalModalContext.petId}
+          initialSelectedFarmId={animalModalContext.farmId}
+          onClose={() => setActiveModal(null)}
+          onTriggerAnimalAnim={(id, anim, dur) =>
+            engineRef.current?.triggerAnimalReaction(id, anim, dur)
+          }
+          onPetAction={handlePetAction}
+          onTrainPet={handleTrainPet}
+          onRenamePet={handleRenamePet}
+          onAdoptPet={handleAdoptPet}
+          onBuyShopItem={handleBuyAnimalShopItem}
+          onBuyFarmAnimal={handleBuyFarmAnimal}
+          onFarmAnimalAction={handleFarmAnimalAction}
+          onBreedLivestock={handleBreedLivestock}
+          onFacilityAction={handleFarmFacilityAction}
+          onTransferToFarmStorage={handleTransferToFarmStorage}
+          onTransferFromFarmStorage={handleTransferFromFarmStorage}
+          onSellFromStorage={handleSellFromFarmStorage}
+          onSellAllProduce={handleSellAllProduce}
+        />
+      )}
+
+      {activeModal === 'weather' && (
+        <SeasonWeatherModal
+          save={save}
+          hud={hud}
+          initialPlotId={selectedGardenPlotId}
+          onClose={() => {
+            setSelectedGardenPlotId(null);
+            setActiveModal(null);
+          }}
+          onUpdateSettings={handleUpdateSettings}
+          onPlantCrop={handlePlantCrop}
+          onWaterPlot={handleWaterPlot}
+          onHarvestPlot={handleHarvestPlot}
+          onRepairPlot={handleRepairPlot}
+          onBuySeed={handleBuySeed}
+          onSellHarvestedCrops={handleSellHarvestedCrops}
+        />
+      )}
+
       {activeNpcChat && (
         <NpcDialogueModal
           npcId={activeNpcChat.id}
@@ -1633,16 +2653,47 @@ export default function App() {
                 onClick={() => {
                   commitSave((prev) => {
                     const nextRaw = prev.worldTime + 3.5;
+                    const rolled = nextRaw >= 24;
+                    const nextDay = rolled ? prev.dayCount + 1 : prev.dayCount;
+                    const roll = rolled
+                      ? applyDayRolloverWeather(
+                          prev.weatherState,
+                          prev.dayCount,
+                          nextDay,
+                          prev.settings.daysPerSeason,
+                        )
+                      : {
+                          seasonState: prev.seasonState,
+                          weatherState: prev.weatherState,
+                          seasonChanged: false,
+                        };
+                    const nextPlots = prev.gardenPlots.map((p) => ({ ...p }));
+                    stepGardenPlotsSimulation(
+                      nextPlots,
+                      roll.weatherState,
+                      roll.seasonState,
+                      prev.buildings,
+                      3.5,
+                    );
+                    if (roll.seasonChanged) {
+                      const sName = SEASON_CONFIGS[roll.seasonState.season].name;
+                      pushToast(`New Season: ${sName}`, SEASON_CONFIGS[roll.seasonState.season].tagline, 'discovery');
+                    }
                     return {
                       ...prev,
                       worldTime: nextRaw % 24,
-                      dayCount: nextRaw >= 24 ? prev.dayCount + 1 : prev.dayCount,
+                      dayCount: nextDay,
+                      weather: roll.weatherState.current,
+                      weatherState: roll.weatherState,
+                      seasonState: roll.seasonState,
+                      gardenPlots: nextPlots,
                       survival: {
                         ...prev.survival,
                         health: prev.survival.maxHealth,
                         stamina: prev.survival.maxStamina,
                         rest: 100,
                         temperature: 37.0,
+                        wetness: 0,
                       },
                     };
                   });

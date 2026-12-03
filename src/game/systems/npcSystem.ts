@@ -10,6 +10,7 @@ import {
   NpcActivityState,
   NpcDefinition,
   NpcRuntimeState,
+  WeatherType,
 } from '../types/game';
 import { groundHeightAt, WorldBench } from '../world/terrain';
 
@@ -91,7 +92,15 @@ export class NpcManager {
     worldTime: number,
     playerPos: THREE.Vector3,
     npcStates?: Record<string, NpcRuntimeState>,
+    effectiveWeather: WeatherType = 'clear',
+    rainIntensity = 0,
   ): void {
+    const isSevereWeather =
+      effectiveWeather === 'thunderstorm' ||
+      effectiveWeather === 'heavy_rain' ||
+      effectiveWeather === 'snow' ||
+      effectiveWeather === 'frost';
+
     for (const npc of this.npcs) {
       npc.lodTick = (npc.lodTick + 1) % 60;
       if (npc.greetCooldown > 0) npc.greetCooldown = Math.max(0, npc.greetCooldown - dt);
@@ -101,6 +110,7 @@ export class NpcManager {
       let targetZ = npc.def.plazaPos[1];
       let activity = 'Visiting Village Plaza';
       let sleeping = false;
+      let sheltering = false;
       let isWorkHours = false;
       let isSocialHours = false;
 
@@ -126,9 +136,18 @@ export class NpcManager {
         sleeping = true;
       }
 
+      if (!sleeping && isSevereWeather) {
+        targetX = npc.def.homePos[0];
+        targetZ = npc.def.homePos[1];
+        activity = 'Sheltering from Weather';
+        sheltering = true;
+        isWorkHours = false;
+        isSocialHours = false;
+      }
+
       // Bench assignment during social hours
       let sittingBench: WorldBench | undefined;
-      if (isSocialHours && npc.assignedBenchId) {
+      if (isSocialHours && !sheltering && npc.assignedBenchId) {
         sittingBench = this.benches.find((b) => b.id === npc.assignedBenchId);
         if (sittingBench) {
           targetX = sittingBench.position.x;
@@ -141,15 +160,15 @@ export class NpcManager {
 
       // Subtle idle wander around target spot when awake and not bound to a bench
       npc.wanderTimer -= dt;
-      if (npc.wanderTimer <= 0 && !sleeping && !sittingBench) {
+      if (npc.wanderTimer <= 0 && !sleeping && !sheltering && !sittingBench) {
         npc.wanderTimer = 4 + Math.random() * 5;
         const a = Math.random() * Math.PI * 2;
         const r = isWorkHours ? 0.35 + Math.random() * 0.75 : 0.8 + Math.random() * 2.2;
         npc.wanderOffset.set(Math.cos(a) * r, Math.sin(a) * r);
       }
 
-      const tx = targetX + (sleeping || sittingBench ? 0 : npc.wanderOffset.x);
-      const tz = targetZ + (sleeping || sittingBench ? 0 : npc.wanderOffset.y);
+      const tx = targetX + (sleeping || sheltering || sittingBench ? 0 : npc.wanderOffset.x);
+      const tz = targetZ + (sleeping || sheltering || sittingBench ? 0 : npc.wanderOffset.y);
 
       const isPlayerTalking = this.activeDialogueNpcId === npc.def.id;
       const distPlayer = npc.position.distanceTo(playerPos);
@@ -271,6 +290,8 @@ export class NpcManager {
       npc.activityState = nextState;
       npc.rig.root.position.copy(npc.position);
       npc.rig.root.rotation.y = npc.yaw;
+      const atShelter = sheltering && nextState === 'idle';
+      npc.rig.umbrellaGroup.visible = !sleeping && !atShelter && rainIntensity > 0.25;
 
       // Distance-based LOD throttling for far NPC animation
       const skipLod = distPlayer > 42 && npc.lodTick % 3 !== 0;

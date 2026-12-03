@@ -3,19 +3,29 @@ import { RECIPES } from '../data/recipes';
 import {
   CreatureDiscoveryRecord,
   CreatureSpeciesId,
+  DomesticPet,
+  FarmAnimal,
+  FarmFacilityState,
   GameSettings,
   PartnerState,
   TerraSaveData,
 } from '../types/game';
+import { createStarterGardenPlots } from '../world/garden';
 import {
   BASE_INVENTORY_SLOTS,
   createItemInstance,
   ensureInventorySize,
 } from './inventorySystem';
+import {
+  computeSeasonFromTotalDay,
+  createInitialSeasonState,
+  createInitialWeatherState,
+  normalizeLegacyWeather,
+} from './weatherSystem';
 
 const SAVE_STORAGE_KEY = 'project_terra_save_v2';
 const SETTINGS_STORAGE_KEY = 'project_terra_settings_v1';
-export const CURRENT_SAVE_VERSION = 4;
+export const CURRENT_SAVE_VERSION = 5;
 
 export const DEFAULT_SETTINGS: GameSettings = {
   graphicsPreset:
@@ -27,8 +37,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: 0.75,
   musicVolume: 0.45,
   sfxVolume: 0.85,
+  weatherVolume: 0.7,
   muted: false,
   survivalEnabled: true,
+  daysPerSeason: 7,
   mobileControlsMode: 'auto',
 };
 
@@ -39,15 +51,22 @@ export function createInitialSaveData(): TerraSaveData {
   const flask = createItemInstance('water_flask', 2);
   const wood = createItemInstance('wood', 4);
   const stone = createItemInstance('stone', 4);
+  const kibble = createItemInstance('pet_kibble', 3);
+  const hay = createItemInstance('fresh_hay', 2);
+  const turnipSeeds = createItemInstance('spring_turnip_seed', 3);
+  const sunberrySeeds = createItemInstance('sunberry_seed', 2);
 
   const inventory = ensureInventorySize(
-    [pick, berries, flask, wood, stone],
+    [pick, berries, flask, wood, stone, kibble, hay, turnipSeeds, sunberrySeeds],
     BASE_INVENTORY_SLOTS,
   );
 
   const unlockedDefaults = RECIPES.filter((r) => r.unlockedByDefault).map((r) => r.id);
 
   const emptyCreatures = {} as Record<CreatureSpeciesId, CreatureDiscoveryRecord>;
+  const settings = loadStandaloneSettings();
+  const seasonState = createInitialSeasonState(settings.daysPerSeason);
+  const weatherState = createInitialWeatherState(seasonState, 1, 'sunny');
 
   return {
     version: CURRENT_SAVE_VERSION,
@@ -59,7 +78,7 @@ export function createInitialSaveData(): TerraSaveData {
     yaw: Math.PI * 0.15,
     worldTime: 9.2, // Crisp morning light
     dayCount: 1,
-    weather: 'clear',
+    weather: weatherState.current,
     xp: 0,
     level: 1,
     inventory,
@@ -98,6 +117,7 @@ export function createInitialSaveData(): TerraSaveData {
       thirst: 90,
       temperature: 36.8,
       rest: 94,
+      wetness: 0,
     },
     discoveredLocations: ['green_forest'],
     discoveredCreatures: emptyCreatures,
@@ -120,6 +140,12 @@ export function createInitialSaveData(): TerraSaveData {
       lightsOn: true,
       furniture: [],
     },
+    pets: createDefaultPets(),
+    farmAnimals: createDefaultFarmAnimals(),
+    farm: createDefaultFarmFacility(),
+    seasonState,
+    weatherState,
+    gardenPlots: createStarterGardenPlots(),
     job: {
       profession: 'unemployed',
       rank: 1,
@@ -146,7 +172,7 @@ export function createInitialSaveData(): TerraSaveData {
       upgradedCount: 0,
       discoveredRareCrystal: false,
     },
-    settings: loadStandaloneSettings(),
+    settings,
     savedAt: Date.now(),
   };
 }
@@ -201,10 +227,43 @@ export function loadSavedGame(): TerraSaveData | null {
     if (!parsed || typeof parsed !== 'object') return null;
 
     const fallback = createInitialSaveData();
+    const mergedSettings: GameSettings = { ...fallback.settings, ...(parsed.settings ?? {}) };
+    mergedSettings.daysPerSeason = Math.max(4, Math.min(12, Math.round(mergedSettings.daysPerSeason || 7)));
+
+    const dayCount = Math.max(1, Number(parsed.dayCount ?? fallback.dayCount));
+    const normalizedWeather = normalizeLegacyWeather(parsed.weather ?? fallback.weather);
+    const seasonState = parsed.seasonState?.season
+      ? { ...computeSeasonFromTotalDay(dayCount, mergedSettings.daysPerSeason), ...parsed.seasonState }
+      : computeSeasonFromTotalDay(dayCount, mergedSettings.daysPerSeason);
+
+    const baseWeatherState = createInitialWeatherState(seasonState, dayCount, normalizedWeather);
+    const weatherState = parsed.weatherState
+      ? {
+          ...baseWeatherState,
+          ...parsed.weatherState,
+          current: normalizeLegacyWeather(parsed.weatherState.current ?? normalizedWeather),
+          target: normalizeLegacyWeather(parsed.weatherState.target ?? normalizedWeather),
+          forecast:
+            Array.isArray(parsed.weatherState.forecast) && parsed.weatherState.forecast.length > 0
+              ? parsed.weatherState.forecast
+              : baseWeatherState.forecast,
+        }
+      : baseWeatherState;
+
+    const gardenPlots =
+      Array.isArray(parsed.gardenPlots) && parsed.gardenPlots.length > 0
+        ? parsed.gardenPlots
+        : fallback.gardenPlots;
+
     return {
       ...fallback,
       ...parsed,
       version: CURRENT_SAVE_VERSION,
+      dayCount,
+      weather: normalizedWeather,
+      seasonState,
+      weatherState,
+      gardenPlots,
       characterProfile: {
         ...fallback.characterProfile,
         ...(parsed.characterProfile ?? {}),
@@ -260,9 +319,13 @@ export function loadSavedGame(): TerraSaveData | null {
           : fallback.vehicles.ownedVehicleIds,
       },
       equipment: { ...fallback.equipment, ...(parsed.equipment ?? {}) },
-      survival: { ...fallback.survival, ...(parsed.survival ?? {}) },
+      survival: {
+        ...fallback.survival,
+        ...(parsed.survival ?? {}),
+        wetness: typeof parsed.survival?.wetness === 'number' ? parsed.survival.wetness : 0,
+      },
       questProgress: { ...fallback.questProgress, ...(parsed.questProgress ?? {}) },
-      settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
+      settings: mergedSettings,
       discoveredLocations: Array.isArray(parsed.discoveredLocations)
         ? parsed.discoveredLocations
         : fallback.discoveredLocations,
@@ -273,6 +336,17 @@ export function loadSavedGame(): TerraSaveData | null {
       unlockedRecipes: Array.isArray(parsed.unlockedRecipes)
         ? parsed.unlockedRecipes
         : fallback.unlockedRecipes,
+      pets: Array.isArray(parsed.pets) ? parsed.pets : fallback.pets,
+      farmAnimals: Array.isArray(parsed.farmAnimals)
+        ? parsed.farmAnimals
+        : fallback.farmAnimals,
+      farm: {
+        ...fallback.farm,
+        ...(parsed.farm ?? {}),
+        storage: Array.isArray(parsed.farm?.storage)
+          ? parsed.farm.storage
+          : fallback.farm.storage,
+      },
     };
   } catch {
     return null;
@@ -319,3 +393,92 @@ export function createDefaultPartnerState(): PartnerState {
   };
 }
 
+export function createDefaultPets(): DomesticPet[] {
+  return [
+    {
+      id: 'pet_scout_1',
+      species: 'dog',
+      breed: 'Golden Shepherd',
+      name: 'Scout',
+      colorHex: '#D49A4A',
+      accentHex: '#F3E1C0',
+      ageDays: 2,
+      happiness: 86,
+      hunger: 84,
+      thirst: 86,
+      energy: 90,
+      health: 100,
+      healthStatus: 'healthy',
+      friendship: 62,
+      personality: 'Loyal & Alert',
+      routineLabel: 'Guarding the Homestead Porch',
+      mode: 'routine',
+      trainedLevel: 1,
+      learnedCommands: ['sit', 'follow'],
+      position: [-2.8, 1.65, 13.8],
+      yaw: 0.25,
+    },
+  ];
+}
+
+export function createDefaultFarmAnimals(): FarmAnimal[] {
+  return [
+    {
+      id: 'farm_chicken_1',
+      species: 'chicken',
+      name: 'Clover',
+      variant: 'Plymouth Amber',
+      colorHex: '#D99B52',
+      accentHex: '#DC2626',
+      ageDays: 4,
+      isYoung: false,
+      happiness: 84,
+      hunger: 82,
+      thirst: 85,
+      energy: 88,
+      cleanliness: 90,
+      health: 100,
+      friendship: 50,
+      productReady: true,
+      productCooldownHours: 0,
+      lastProductDay: 1,
+      position: [0.5, 1.55, 25.0],
+      yaw: 0.6,
+    },
+    {
+      id: 'farm_cow_1',
+      species: 'cow',
+      name: 'Daisy',
+      variant: 'Holstein Patch',
+      colorHex: '#F8FAFC',
+      accentHex: '#1E293B',
+      ageDays: 6,
+      isYoung: false,
+      happiness: 86,
+      hunger: 80,
+      thirst: 82,
+      energy: 90,
+      cleanliness: 88,
+      health: 100,
+      friendship: 55,
+      productReady: true,
+      productCooldownHours: 0,
+      lastProductDay: 1,
+      position: [5.2, 1.55, 28.5],
+      yaw: -0.9,
+    },
+  ];
+}
+
+export function createDefaultFarmFacility(): FarmFacilityState {
+  return {
+    barnLevel: 1,
+    coopLevel: 1,
+    shelterCleanliness: 92,
+    feedTroughLevel: 85,
+    waterTroughLevel: 85,
+    storage: Array(16).fill(null),
+    totalProductsCollected: 0,
+    totalEarnedCredits: 0,
+  };
+}

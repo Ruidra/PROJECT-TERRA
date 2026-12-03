@@ -255,6 +255,147 @@ export function createBuildingModel(
       g.add(postL, postR, railTop, railBot);
       break;
     }
+
+    case 'pet_bed': {
+      const cushionMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.9 });
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.12, 8, 18), darkWoodMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.12;
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 0.12, 16), cushionMat);
+      pad.position.y = 0.08;
+      g.add(rim, pad);
+      break;
+    }
+
+    case 'pet_house': {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.72, 1.15), woodMat);
+      box.position.y = 0.36;
+      const door = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.1, 10), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 }));
+      door.rotation.x = Math.PI / 2;
+      door.position.set(0, 0.3, 0.56);
+      const roofL = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 1.3), roofMat);
+      roofL.position.set(-0.34, 0.92, 0);
+      roofL.rotation.z = 0.52;
+      const roofR = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 1.3), roofMat);
+      roofR.position.set(0.34, 0.92, 0);
+      roofR.rotation.z = -0.52;
+      g.add(box, door, roofL, roofR);
+      break;
+    }
+
+    case 'chicken_coop': {
+      const stilts = [
+        [-0.75, -0.55],
+        [0.75, -0.55],
+        [-0.75, 0.55],
+        [0.75, 0.55],
+      ];
+      for (const [sx, sz] of stilts) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), darkWoodMat);
+        post.position.set(sx, 0.25, sz);
+        g.add(post);
+      }
+      const coopBody = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.05, 1.4), woodMat);
+      coopBody.position.y = 0.98;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.14, 1.65), roofMat);
+      roof.position.y = 1.56;
+      roof.rotation.z = 0.14;
+      const nestBox = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 1.1), darkWoodMat);
+      nestBox.position.set(-1.05, 0.78, 0);
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 1.1), darkWoodMat);
+      ramp.position.set(0, 0.25, 1.05);
+      ramp.rotation.x = 0.42;
+      g.add(coopBody, roof, nestBox, ramp);
+      break;
+    }
+
+    case 'animal_barn': {
+      const barnRed = new THREE.MeshStandardMaterial({ color: 0x9f3330, roughness: 0.8 });
+      const foundation = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.22, 4.0), stoneMat);
+      foundation.position.y = 0.11;
+      const wallBack = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.3, 0.2), barnRed);
+      wallBack.position.set(0, 1.3, -1.8);
+      const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.3, 3.8), barnRed);
+      wallL.position.set(-2.0, 1.3, 0);
+      const wallR = wallL.clone();
+      wallR.position.x = 2.0;
+      const roofL = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 4.3), darkWoodMat);
+      roofL.position.set(-1.05, 2.9, 0);
+      roofL.rotation.z = 0.46;
+      const roofR = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 4.3), darkWoodMat);
+      roofR.position.set(1.05, 2.9, 0);
+      roofR.rotation.z = -0.46;
+      const hay = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.65, 0.8), brassMat);
+      hay.position.set(-1.1, 0.5, -0.8);
+      g.add(foundation, wallBack, wallL, wallR, roofL, roofR, hay);
+      break;
+    }
+
+    case 'feeding_trough': {
+      const baseL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 0.7), darkWoodMat);
+      baseL.position.set(-0.72, 0.28, 0);
+      const baseR = baseL.clone();
+      baseR.position.x = 0.72;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.34, 0.62), woodMat);
+      box.position.y = 0.46;
+      const feed = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.48), brassMat);
+      feed.position.y = 0.6;
+      g.add(baseL, baseR, box, feed);
+      break;
+    }
+
+    case 'garden_plot': {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 1.6), woodMat);
+      frame.position.y = 0.12;
+      const soil = new THREE.Mesh(
+        new THREE.BoxGeometry(1.38, 0.26, 1.38),
+        new THREE.MeshStandardMaterial({ color: 0x4b3322, roughness: 0.96 }),
+      );
+      soil.position.y = 0.13;
+      g.add(frame, soil);
+      break;
+    }
+
+    case 'greenhouse': {
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0xbfeaff,
+        transparent: true,
+        opacity: 0.36,
+        roughness: 0.12,
+        metalness: 0.08,
+        transmission: 0.35,
+        depthWrite: false,
+      });
+      const baseCurb = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.45, 4.6), stoneMat);
+      baseCurb.position.y = 0.22;
+      // Timber framing ribs
+      for (const [cx, cz] of [
+        [-2.15, -2.15],
+        [2.15, -2.15],
+        [-2.15, 2.15],
+        [2.15, 2.15],
+      ]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 0.18), darkWoodMat);
+        post.position.set(cx, 1.45, cz);
+        g.add(post);
+      }
+      const glassWalls = new THREE.Mesh(new THREE.BoxGeometry(4.35, 2.0, 4.35), glassMat);
+      glassWalls.position.y = 1.45;
+      const roofDome = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.35, 4), glassMat);
+      roofDome.rotation.y = Math.PI / 4;
+      roofDome.position.y = 3.1;
+      const ridgeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.4), woodMat);
+      ridgeFrame.position.y = 2.48;
+      const warmLamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), emberMat);
+      warmLamp.position.y = 2.7;
+      g.add(baseCurb, glassWalls, roofDome, ridgeFrame, warmLamp);
+      if (!isPreview) {
+        const light = new THREE.PointLight(0xfef08a, 1.4, 11, 1.7);
+        light.position.y = 2.4;
+        g.add(light);
+      }
+      break;
+    }
   }
 
   g.traverse((obj) => {

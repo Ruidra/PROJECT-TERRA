@@ -38,7 +38,14 @@ export type BuildingType =
   | 'repair_station'
   | 'stone_lantern'
   | 'crystal_totem'
-  | 'wooden_fence';
+  | 'wooden_fence'
+  | 'pet_bed'
+  | 'pet_house'
+  | 'chicken_coop'
+  | 'animal_barn'
+  | 'feeding_trough'
+  | 'garden_plot'
+  | 'greenhouse';
 
 export type CreatureSpeciesId =
   | 'moss_pika'
@@ -79,6 +86,7 @@ export interface ItemDefinition {
   weaponKind?: WeaponKind;
   equipSlot?: EquipmentSlot;
   placeableBuilding?: BuildingType;
+  plantsCropId?: GardenCropId;
   armorSet?: 'protective' | 'explorer' | 'reinforced' | 'energy';
   stats?: ItemStats;
 }
@@ -156,6 +164,7 @@ export interface SurvivalStats {
   thirst: number;
   temperature: number; // Celsius, 37 ideal
   rest: number;
+  wetness: number; // 0..100
 }
 
 export interface CreatureDiscoveryRecord {
@@ -206,9 +215,75 @@ export type RegionId =
   | 'research_station'
   | 'ancient_ruins';
 
-export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'fog';
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 
-export type GraphicsPreset = 'low' | 'medium' | 'high';
+export type WeatherType =
+  | 'clear'
+  | 'sunny'
+  | 'cloudy'
+  | 'light_rain'
+  | 'heavy_rain'
+  | 'thunderstorm'
+  | 'fog'
+  | 'windy'
+  | 'frost'
+  | 'snow';
+
+export interface ForecastDay {
+  dayOffset: number; // 0 = today, 1 = tomorrow...
+  dayCount: number;
+  dayOfSeason: number;
+  season: SeasonId;
+  weather: WeatherType;
+  highTempC: number;
+  lowTempC: number;
+  rainChance: number; // 0..100
+  windKmh: number;
+}
+
+export interface SeasonCalendarState {
+  season: SeasonId;
+  dayOfSeason: number; // 1..daysPerSeason
+  year: number;
+  daysPerSeason: number;
+  seasonStartDay: number;
+}
+
+export interface WeatherSimulationState {
+  current: WeatherType;
+  target: WeatherType;
+  transitionProgress: number; // 0..1
+  transitionDurationSec: number;
+  patternTimerSec: number;
+  rainIntensity: number; // 0..1
+  windStrength: number; // 0..1
+  cloudCoverage: number; // 0..1
+  visibilityKm: number; // 0.3..18
+  ambientTempC: number;
+  wetGroundFactor: number; // 0..1
+  lightningCooldownSec: number;
+  forecast: ForecastDay[];
+}
+
+export type GardenCropId =
+  | 'spring_turnip'
+  | 'sunberry'
+  | 'autumn_pumpkin'
+  | 'frostroot';
+
+export interface GardenPlotState {
+  id: string;
+  position: [number, number, number];
+  cropId: GardenCropId | null;
+  growthProgress: number; // 0..100
+  soilMoisture: number; // 0..100
+  wateredToday: boolean;
+  protectedByGreenhouse: boolean;
+  stormDamaged: boolean;
+  plantedDay: number | null;
+}
+
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface GameSettings {
   graphicsPreset: GraphicsPreset;
@@ -216,8 +291,10 @@ export interface GameSettings {
   masterVolume: number; // 0 .. 1
   musicVolume: number; // 0 .. 1
   sfxVolume: number; // 0 .. 1
+  weatherVolume: number; // 0 .. 1
   muted: boolean;
   survivalEnabled: boolean;
+  daysPerSeason: number; // 4 .. 12
   mobileControlsMode: 'auto' | 'on' | 'off';
 }
 
@@ -507,6 +584,90 @@ export interface VehicleOwnershipState {
   activeVehicleId: string | null;
 }
 
+export type PetSpeciesId = 'dog' | 'cat' | 'rabbit' | 'parrot' | 'songbird';
+
+export type FarmAnimalSpeciesId =
+  | 'chicken'
+  | 'cow'
+  | 'goat'
+  | 'sheep'
+  | 'duck'
+  | 'pig'
+  | 'horse';
+
+export type PetCommandKind = 'sit' | 'stay' | 'spin' | 'follow';
+
+export type AnimalAnimState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'sit'
+  | 'sleep'
+  | 'eat'
+  | 'drink'
+  | 'play'
+  | 'follow';
+
+export type AnimalHealthStatus = 'healthy' | 'tired' | 'hungry' | 'unwell';
+
+export interface DomesticPet {
+  id: string;
+  species: PetSpeciesId;
+  breed: string;
+  name: string;
+  colorHex: string;
+  accentHex: string;
+  ageDays: number;
+  happiness: number; // 0..100
+  hunger: number; // 0..100
+  thirst: number; // 0..100
+  energy: number; // 0..100
+  health: number; // 0..100
+  healthStatus: AnimalHealthStatus;
+  friendship: number; // 0..100
+  personality: string;
+  routineLabel: string;
+  mode: 'routine' | 'follow' | 'walk' | 'sit' | 'stay' | 'sleep';
+  trainedLevel: number;
+  learnedCommands: PetCommandKind[];
+  position: [number, number, number];
+  yaw: number;
+}
+
+export interface FarmAnimal {
+  id: string;
+  species: FarmAnimalSpeciesId;
+  name: string;
+  variant: string;
+  colorHex: string;
+  accentHex: string;
+  ageDays: number;
+  isYoung: boolean;
+  happiness: number; // 0..100
+  hunger: number; // 0..100
+  thirst: number; // 0..100
+  energy: number; // 0..100
+  cleanliness: number; // 0..100
+  health: number; // 0..100
+  friendship: number; // 0..100
+  productReady: boolean;
+  productCooldownHours: number;
+  lastProductDay: number;
+  position: [number, number, number];
+  yaw: number;
+}
+
+export interface FarmFacilityState {
+  barnLevel: number;
+  coopLevel: number;
+  shelterCleanliness: number; // 0..100
+  feedTroughLevel: number; // 0..100
+  waterTroughLevel: number; // 0..100
+  storage: (InventoryItemInstance | null)[];
+  totalProductsCollected: number;
+  totalEarnedCredits: number;
+}
+
 export interface TerraSaveData {
   version: number;
   playerId: string;
@@ -532,6 +693,12 @@ export interface TerraSaveData {
   npcStates: Record<string, NpcRuntimeState>;
   family: FamilyState;
   home: FamilyHomeState;
+  pets: DomesticPet[];
+  farmAnimals: FarmAnimal[];
+  farm: FarmFacilityState;
+  seasonState: SeasonCalendarState;
+  weatherState: WeatherSimulationState;
+  gardenPlots: GardenPlotState[];
   job: JobState;
   civilization: CivilizationProgressState;
   vehicles: VehicleOwnershipState;
@@ -554,7 +721,12 @@ export interface WorldInteractionTarget {
     | 'bed'
     | 'dining_table'
     | 'sofa'
-    | 'partner';
+    | 'partner'
+    | 'pet'
+    | 'farm_animal'
+    | 'farm_trough'
+    | 'farm_storage'
+    | 'garden_plot';
   id: string;
   label: string;
   subLabel?: string;

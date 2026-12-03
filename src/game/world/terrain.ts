@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { WORLD_BOUNDARY } from '../data/locations';
+import { SEASON_CONFIGS } from '../systems/weatherSystem';
+import { SeasonId } from '../types/game';
 
 export const TERRAIN_SIZE = 320;
 export const TERRAIN_SEGMENTS = 160;
@@ -72,6 +74,13 @@ export function groundHeightAt(x: number, z: number): number {
     h = THREE.MathUtils.lerp(h, 1.65, Math.min(1, t * 1.45));
   }
 
+  // Flatten Homestead Farmyard & Pasture around (4, 28)
+  const dFarm = Math.hypot(x - 4, z - 28);
+  if (dFarm < 12.5) {
+    const t = Math.max(0, 1 - dFarm / 12.5);
+    h = THREE.MathUtils.lerp(h, 1.55, Math.min(1, t * 1.5));
+  }
+
   // Crystal Lake basin at (42, 24)
   const dLake = Math.hypot(x - 42, z - 24);
   if (dLake < 34) {
@@ -137,6 +146,50 @@ export function groundSlopeAt(x: number, z: number): number {
   return Math.hypot(hx, hz);
 }
 
+const BRIDGE_MIN_X = 21.4;
+const BRIDGE_MAX_X = 34.4;
+const BRIDGE_HALF_W = 1.35;
+const BRIDGE_Z = 24.0;
+const BRIDGE_DECK_Y = -0.28;
+
+export function walkableSurfaceHeightAt(x: number, z: number): number {
+  const g = groundHeightAt(x, z);
+  if (
+    x >= BRIDGE_MIN_X &&
+    x <= BRIDGE_MAX_X &&
+    Math.abs(z - BRIDGE_Z) <= BRIDGE_HALF_W
+  ) {
+    return Math.max(g, BRIDGE_DECK_Y);
+  }
+  return g;
+}
+
+function distToSegment2D(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = THREE.MathUtils.clamp(((px - ax) * dx + (pz - az) * dz) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+function valleyPathBlendAt(x: number, z: number): number {
+  const d1 = distToSegment2D(x, z, -8, 14, 2, 13.8);
+  const d2 = distToSegment2D(x, z, 2, 13.8, 4, 20.5);
+  const d3 = distToSegment2D(x, z, 6.2, 12.2, 14, -8);
+  const d4 = distToSegment2D(x, z, 14, -8, 21.8, 24);
+  const minD = Math.min(d1, d2, d3, d4);
+  if (minD >= 2.2) return 0;
+  return 1 - THREE.MathUtils.smoothstep(minD, 0.9, 2.2);
+}
+
 export function createGroundTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -159,6 +212,58 @@ export function createGroundTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function createGroundDetailBumpTexture(repeat = 42): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 6000; i++) {
+    const x = (hash2(i * 1.13, 3.7) * 256) % 256;
+    const y = (hash2(7.9, i * 1.41) * 256) % 256;
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.24)';
+    ctx.fillRect(x, y, sz, sz);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
+export function createWaterRippleTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const nx = (x / 256) * Math.PI * 2;
+      const ny = (y / 256) * Math.PI * 2;
+      const v =
+        0.5 +
+        0.22 * Math.sin(nx * 3 + Math.cos(ny * 2)) +
+        0.18 * Math.cos(ny * 4 - Math.sin(nx * 2)) +
+        0.1 * Math.sin(nx * 7 + ny * 5);
+      const shade = Math.max(0, Math.min(255, Math.round(v * 255)));
+      const idx = (y * 256 + x) * 4;
+      img.data[idx] = shade;
+      img.data[idx + 1] = shade;
+      img.data[idx + 2] = shade;
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(14, 14);
+  return tex;
+}
+
 export interface HarvestNode {
   id: string;
   kind: 'tree' | 'stone' | 'iron' | 'crystal' | 'bush';
@@ -177,11 +282,28 @@ export interface WorldBench {
   rotationY: number;
 }
 
+export interface TreeAnimEntry {
+  group: THREE.Group;
+  baseScale: number;
+  phase: number;
+  isBroadleaf: boolean;
+}
+
 export interface WorldBuildResult {
   terrainMesh: THREE.Mesh;
+  terrainMat: THREE.MeshStandardMaterial;
   waterMesh: THREE.Mesh;
+  waterMat: THREE.MeshStandardMaterial;
+  waterBumpTex: THREE.CanvasTexture;
   waterfallMesh: THREE.Mesh;
   grassInstanced: THREE.InstancedMesh;
+  grassMat: THREE.MeshStandardMaterial;
+  flowerInstanced: THREE.InstancedMesh;
+  flowerMat: THREE.MeshStandardMaterial;
+  pineLeafMats: THREE.MeshStandardMaterial[];
+  broadLeafMats: THREE.MeshStandardMaterial[];
+  broadLeafCanopies: THREE.Mesh[];
+  treeEntries: TreeAnimEntry[];
   nodes: HarvestNode[];
   loreMeshes: { id: string; position: THREE.Vector3; mesh: THREE.Group }[];
   benches: WorldBench[];
@@ -189,17 +311,17 @@ export interface WorldBuildResult {
   disposables: { dispose: () => void }[];
 }
 
-function createTreeGroup(variant: number, scale: number): THREE.Group {
+function createTreeGroup(
+  variant: number,
+  scale: number,
+  trunkMat: THREE.MeshStandardMaterial,
+  pineMat: THREE.MeshStandardMaterial,
+  broadMat: THREE.MeshStandardMaterial,
+  broadLeafCanopies: THREE.Mesh[],
+): THREE.Group {
   const g = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({
-    color: variant === 0 ? 0x5c3e28 : 0x4b3626,
-    roughness: 0.92,
-  });
-  const leafPalette = [0x2d6a4f, 0x3b7a57, 0x40916c][variant % 3];
-  const leafMat = new THREE.MeshStandardMaterial({
-    color: leafPalette,
-    roughness: 0.85,
-  });
+  const isPine = variant % 2 === 0;
+  const leafMat = isPine ? pineMat : broadMat;
 
   const trunkH = 3.2 + (variant % 2) * 0.8;
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, trunkH, 7), trunkMat);
@@ -208,7 +330,7 @@ function createTreeGroup(variant: number, scale: number): THREE.Group {
   trunk.receiveShadow = true;
   g.add(trunk);
 
-  if (variant % 2 === 0) {
+  if (isPine) {
     // Tiered pine canopy
     for (let i = 0; i < 3; i++) {
       const cone = new THREE.Mesh(
@@ -231,6 +353,7 @@ function createTreeGroup(variant: number, scale: number): THREE.Group {
     c3.position.set(-0.7, trunkH + 0.45, -0.35);
     c3.castShadow = true;
     g.add(c1, c2, c3);
+    broadLeafCanopies.push(c1, c2, c3);
   }
   g.scale.setScalar(scale);
   return g;
@@ -323,6 +446,7 @@ export function buildTerraWorld(
   const cSand = new THREE.Color(0xb8a37e);
   const cRock = new THREE.Color(0x646e78);
   const cRuins = new THREE.Color(0x52615a);
+  const cPath = new THREE.Color(0x8c7758);
   const tmpColor = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
@@ -343,6 +467,12 @@ export function buildTerraWorld(
     } else {
       tmpColor.copy(cGrass);
     }
+
+    const pathT = valleyPathBlendAt(x, z);
+    if (pathT > 0.01 && y > WATER_LEVEL + 0.45 && slope < 0.5) {
+      tmpColor.lerp(cPath, pathT * 0.85);
+    }
+
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
     colors[i * 3 + 2] = tmpColor.b;
@@ -353,11 +483,14 @@ export function buildTerraWorld(
   disposables.push(geo);
 
   const groundTex = createGroundTexture();
-  disposables.push(groundTex);
+  const groundBumpTex = createGroundDetailBumpTexture(44);
+  disposables.push(groundTex, groundBumpTex);
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: groundTex,
+    bumpMap: groundBumpTex,
+    bumpScale: 0.16,
     roughness: 0.92,
     metalness: 0.04,
   });
@@ -370,12 +503,15 @@ export function buildTerraWorld(
   // 2. Crystal Lake water surface + Waterfall
   const waterGeo = new THREE.PlaneGeometry(82, 82, 32, 32);
   waterGeo.rotateX(-Math.PI / 2);
+  const waterBumpTex = createWaterRippleTexture();
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x0ea5e9,
     emissive: 0x0369a1,
     emissiveIntensity: 0.2,
+    bumpMap: waterBumpTex,
+    bumpScale: 0.08,
     roughness: 0.12,
-    metalness: 0.45,
+    metalness: 0.48,
     transparent: true,
     opacity: 0.82,
   });
@@ -383,7 +519,7 @@ export function buildTerraWorld(
   waterMesh.position.set(42, WATER_LEVEL, 24);
   waterMesh.receiveShadow = true;
   scene.add(waterMesh);
-  disposables.push(waterGeo, waterMat);
+  disposables.push(waterGeo, waterMat, waterBumpTex);
 
   // Waterfall on northern Crystal Lake ridge (42, y, -4)
   const wfGeo = new THREE.CylinderGeometry(2.6, 3.6, 11.5, 10, 6, true);
@@ -437,6 +573,48 @@ export function buildTerraWorld(
   scene.add(grassInstanced);
   disposables.push(grassBladeGeo, grassMat);
 
+  // 3b. Seasonal Instanced Meadow Wildflowers
+  const flowerCount = Math.max(90, Math.min(260, Math.floor(grassCount * 0.2)));
+  const flowerGeo = new THREE.DodecahedronGeometry(0.14, 0);
+  flowerGeo.scale(1.15, 0.55, 1.15);
+  flowerGeo.translate(0, 0.22, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+  const flowerInstanced = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+  const flowerPalette = [0xf472b6, 0xfde047, 0xc084fc, 0xfb923c, 0x93c5fd];
+  let placedFlowers = 0;
+  let fAttempts = 0;
+  while (placedFlowers < flowerCount && fAttempts < flowerCount * 5) {
+    fAttempts++;
+    const x = (hash2(fAttempts * 2.1, 4.7) - 0.5) * (WORLD_BOUNDARY * 1.55);
+    const z = (hash2(6.3, fAttempts * 1.9) - 0.5) * (WORLD_BOUNDARY * 1.55);
+    const y = groundHeightAt(x, z);
+    if (
+      y < WATER_LEVEL + 0.85 ||
+      y > 8.5 ||
+      groundSlopeAt(x, z) > 0.42 ||
+      valleyPathBlendAt(x, z) > 0.2 ||
+      (x >= -4.5 && x <= 7.8 && z >= 2.5 && z <= 13.5) ||
+      (x >= -5 && x <= 13 && z >= 19.5 && z <= 36.5)
+    ) {
+      continue;
+    }
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0, hash2(x, z) * Math.PI * 2, 0);
+    const fSc = 0.75 + hash2(z, x + 3) * 0.6;
+    dummy.scale.setScalar(fSc);
+    dummy.updateMatrix();
+    flowerInstanced.setMatrixAt(placedFlowers, dummy.matrix);
+    gColor.setHex(flowerPalette[placedFlowers % flowerPalette.length]);
+    flowerInstanced.setColorAt(placedFlowers, gColor);
+    placedFlowers++;
+  }
+  flowerInstanced.count = placedFlowers;
+  flowerInstanced.instanceMatrix.needsUpdate = true;
+  if (flowerInstanced.instanceColor) flowerInstanced.instanceColor.needsUpdate = true;
+  flowerInstanced.computeBoundingSphere();
+  scene.add(flowerInstanced);
+  disposables.push(flowerGeo, flowerMat);
+
   // 4. Harvestable Resource Nodes
   const nodes: HarvestNode[] = [];
   let nodeIdx = 0;
@@ -471,6 +649,17 @@ export function buildTerraWorld(
   };
 
   // Trees across Green Forest & valley
+  const sharedTrunkMat = new THREE.MeshStandardMaterial({ color: 0x543a27, roughness: 0.92 });
+  const pineLeafMatA = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.85 });
+  const pineLeafMatB = new THREE.MeshStandardMaterial({ color: 0x265c44, roughness: 0.85 });
+  const broadLeafMatA = new THREE.MeshStandardMaterial({ color: 0x3b7a57, roughness: 0.84 });
+  const broadLeafMatB = new THREE.MeshStandardMaterial({ color: 0x4ca96e, roughness: 0.84 });
+  const pineLeafMats = [pineLeafMatA, pineLeafMatB];
+  const broadLeafMats = [broadLeafMatA, broadLeafMatB];
+  const broadLeafCanopies: THREE.Mesh[] = [];
+  const treeEntries: TreeAnimEntry[] = [];
+  disposables.push(sharedTrunkMat, pineLeafMatA, pineLeafMatB, broadLeafMatA, broadLeafMatB);
+
   for (let i = 0; i < 64; i++) {
     const angle = i * 2.39996;
     const dist = 14 + (i / 64) * 106;
@@ -479,10 +668,32 @@ export function buildTerraWorld(
     if (Math.abs(x) > WORLD_BOUNDARY - 8 || Math.abs(z) > WORLD_BOUNDARY - 8) continue;
     const y = groundHeightAt(x, z);
     if (y < WATER_LEVEL + 0.9 || y > 13.5 || groundSlopeAt(x, z) > 0.58) continue;
-    if (Math.hypot(x - 56, z + 54) < 15 || Math.hypot(x + 58, z - 56) < 15 || Math.hypot(x - 14, z + 8) < 22) continue;
+    if (
+      Math.hypot(x - 56, z + 54) < 15 ||
+      Math.hypot(x + 58, z - 56) < 15 ||
+      Math.hypot(x - 14, z + 8) < 22 ||
+      Math.hypot(x - 2, z - 8) < 11 ||
+      Math.hypot(x - 4, z - 28) < 11.5
+    ) {
+      continue;
+    }
     const variant = i % 3;
     const sc = 0.85 + hash2(i, 9) * 0.45;
-    pushNode('tree', x, z, createTreeGroup(variant, sc), 50, 0.65, [
+    const treeGroup = createTreeGroup(
+      variant,
+      sc,
+      sharedTrunkMat,
+      pineLeafMats[i % pineLeafMats.length],
+      broadLeafMats[i % broadLeafMats.length],
+      broadLeafCanopies,
+    );
+    treeEntries.push({
+      group: treeGroup,
+      baseScale: sc,
+      phase: i * 0.73,
+      isBroadleaf: variant % 2 !== 0,
+    });
+    pushNode('tree', x, z, treeGroup, 50, 0.65, [
       { itemId: 'wood', quantity: 3 },
       { itemId: 'leaves', quantity: 2 },
     ]);
@@ -493,7 +704,15 @@ export function buildTerraWorld(
     const x = (hash2(i * 3.1, 7.2) - 0.5) * 230;
     const z = (hash2(4.4, i * 2.9) - 0.5) * 230;
     const y = groundHeightAt(x, z);
-    if (y < WATER_LEVEL + 0.4 || Math.hypot(x + 8, z - 14) < 10 || Math.hypot(x - 14, z + 8) < 22) continue;
+    if (
+      y < WATER_LEVEL + 0.4 ||
+      Math.hypot(x + 8, z - 14) < 10 ||
+      Math.hypot(x - 14, z + 8) < 22 ||
+      Math.hypot(x - 2, z - 8) < 11 ||
+      Math.hypot(x - 4, z - 28) < 11.5
+    ) {
+      continue;
+    }
     pushNode('stone', x, z, createBoulderGroup('stone'), 60, 1.0, [
       { itemId: 'stone', quantity: 3 },
     ]);
@@ -535,7 +754,9 @@ export function buildTerraWorld(
     const x = (hash2(i * 5.7, 1.9) - 0.5) * 190;
     const z = (hash2(8.1, i * 4.3) - 0.5) * 190;
     const y = groundHeightAt(x, z);
-    if (y < WATER_LEVEL + 0.6 || y > 9) continue;
+    if (y < WATER_LEVEL + 0.6 || y > 9 || Math.hypot(x - 4, z - 28) < 11.5 || Math.hypot(x - 2, z - 8) < 10) {
+      continue;
+    }
     pushNode('bush', x, z, createBushGroup(), 20, 0.3, [
       { itemId: 'berries', quantity: 2 },
       { itemId: 'fiber', quantity: 2 },
@@ -545,8 +766,18 @@ export function buildTerraWorld(
 
   // 5. Landmarks: Echo Cave Arch, Abandoned Research Station, Ancient Ruins
   const loreMeshes: { id: string; position: THREE.Vector3; mesh: THREE.Group }[] = [];
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x57606a, roughness: 0.88 });
-  const ruinMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.8 });
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x57606a,
+    roughness: 0.88,
+    bumpMap: groundBumpTex,
+    bumpScale: 0.1,
+  });
+  const ruinMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5563,
+    roughness: 0.8,
+    bumpMap: groundBumpTex,
+    bumpScale: 0.12,
+  });
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.45, metalness: 0.6 });
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.3 });
   const runeMat = new THREE.MeshStandardMaterial({
@@ -556,6 +787,70 @@ export function buildTerraWorld(
     roughness: 0.2,
   });
   disposables.push(stoneMat, ruinMat, metalMat, accentMat, runeMat);
+
+  // Scenic Wooden Footbridge from West Shore to Crystal Lake Island
+  {
+    const bridgeGroup = new THREE.Group();
+    const bridgeWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x7c5334,
+      roughness: 0.86,
+      bumpMap: groundBumpTex,
+      bumpScale: 0.08,
+    });
+    const bridgePostMat = new THREE.MeshStandardMaterial({ color: 0x583822, roughness: 0.9 });
+    disposables.push(bridgeWoodMat, bridgePostMat);
+
+    const spanLen = BRIDGE_MAX_X - BRIDGE_MIN_X;
+    const centerX = (BRIDGE_MIN_X + BRIDGE_MAX_X) * 0.5;
+    const plankCount = 26;
+    const plankGeo = new THREE.BoxGeometry(0.42, 0.12, BRIDGE_HALF_W * 2);
+    for (let i = 0; i < plankCount; i++) {
+      const px = BRIDGE_MIN_X + 0.25 + (i / (plankCount - 1)) * (spanLen - 0.5);
+      const plank = new THREE.Mesh(plankGeo, bridgeWoodMat);
+      plank.position.set(px, BRIDGE_DECK_Y - 0.06, BRIDGE_Z);
+      plank.castShadow = true;
+      plank.receiveShadow = true;
+      bridgeGroup.add(plank);
+    }
+    const beamGeo = new THREE.BoxGeometry(spanLen, 0.18, 0.18);
+    for (const side of [-1.1, 1.1]) {
+      const beam = new THREE.Mesh(beamGeo, bridgePostMat);
+      beam.position.set(centerX, BRIDGE_DECK_Y - 0.16, BRIDGE_Z + side);
+      bridgeGroup.add(beam);
+      const rail = new THREE.Mesh(beamGeo, bridgeWoodMat);
+      rail.position.set(centerX, BRIDGE_DECK_Y + 0.85, BRIDGE_Z + side * 1.12);
+      rail.castShadow = true;
+      bridgeGroup.add(rail);
+    }
+    const postGeo = new THREE.CylinderGeometry(0.08, 0.1, 2.5, 8);
+    for (let i = 0; i < 6; i++) {
+      const px = BRIDGE_MIN_X + 0.4 + (i / 5) * (spanLen - 0.8);
+      for (const side of [-1.22, 1.22]) {
+        const post = new THREE.Mesh(postGeo, bridgePostMat);
+        post.position.set(px, BRIDGE_DECK_Y - 0.2, BRIDGE_Z + side);
+        post.castShadow = true;
+        bridgeGroup.add(post);
+      }
+    }
+    const bridgeLantern = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.28, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.9 }),
+    );
+    bridgeLantern.position.set(BRIDGE_MIN_X + 0.4, BRIDGE_DECK_Y + 1.18, BRIDGE_Z - 1.22);
+    bridgeGroup.add(bridgeLantern);
+    disposables.push(plankGeo, beamGeo, postGeo);
+    scene.add(bridgeGroup);
+
+    // Walkable bridge deck collider for Rapier physics
+    staticObstacleBoxes.push({
+      x: centerX,
+      y: BRIDGE_DECK_Y - 0.25,
+      z: BRIDGE_Z,
+      rx: spanLen * 0.5,
+      ry: 0.25,
+      rz: BRIDGE_HALF_W,
+    });
+  }
 
   // Area 3: Echo Cave at (-20, -76)
   {
@@ -694,11 +989,26 @@ export function buildTerraWorld(
   {
     const vY = groundHeightAt(14, -8);
     const villageGroup = new THREE.Group();
-    const plasterMat = new THREE.MeshStandardMaterial({ color: 0xe7dfd1, roughness: 0.85 });
-    const timberMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.88 });
+    const plasterMat = new THREE.MeshStandardMaterial({
+      color: 0xe7dfd1,
+      roughness: 0.85,
+      bumpMap: groundBumpTex,
+      bumpScale: 0.05,
+    });
+    const timberMat = new THREE.MeshStandardMaterial({
+      color: 0x6b4423,
+      roughness: 0.88,
+      bumpMap: groundBumpTex,
+      bumpScale: 0.07,
+    });
     const roofTileMat = new THREE.MeshStandardMaterial({ color: 0x9f3a3a, roughness: 0.72 });
     const clinicRoofMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.75 });
-    const cobbleMat = new THREE.MeshStandardMaterial({ color: 0x7c8288, roughness: 0.92 });
+    const cobbleMat = new THREE.MeshStandardMaterial({
+      color: 0x7c8288,
+      roughness: 0.9,
+      bumpMap: groundBumpTex,
+      bumpScale: 0.11,
+    });
     const soilMat = new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.95 });
     const cropMat = new THREE.MeshStandardMaterial({ color: 0x40916c, roughness: 0.8 });
     const awningMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.75 });
@@ -824,13 +1134,129 @@ export function buildTerraWorld(
 
   return {
     terrainMesh,
+    terrainMat,
     waterMesh,
+    waterMat,
+    waterBumpTex,
     waterfallMesh,
     grassInstanced,
+    grassMat,
+    flowerInstanced,
+    flowerMat,
+    pineLeafMats,
+    broadLeafMats,
+    broadLeafCanopies,
+    treeEntries,
     nodes,
     loreMeshes,
     benches,
     staticObstacleBoxes,
     disposables,
   };
+}
+
+const _seasonTmpGround = new THREE.Color();
+const _seasonTmpSnow = new THREE.Color(0xeef5fc);
+const _seasonTmpGrass = new THREE.Color();
+const _seasonTmpPine = new THREE.Color();
+const _seasonTmpBroad = new THREE.Color();
+const _seasonTmpBroadAlt = new THREE.Color(0xeab308);
+const _seasonTmpWater = new THREE.Color();
+
+export function applySeasonAndWeatherToWorld(
+  world: WorldBuildResult,
+  season: SeasonId,
+  wetGroundFactor: number,
+  windStrength: number,
+  snowCover: number,
+  elapsed: number,
+  dt: number,
+): void {
+  const cfg = SEASON_CONFIGS[season];
+  const lerpAlpha = Math.min(1, dt * 1.4);
+
+  // Terrain tint + wet surface specular sheen + snow frost lift
+  _seasonTmpGround.setHex(cfg.groundTintHex);
+  if (snowCover > 0.02) {
+    _seasonTmpGround.lerp(_seasonTmpSnow, Math.min(0.75, snowCover * 0.72));
+  }
+  if (wetGroundFactor > 0.05) {
+    _seasonTmpGround.multiplyScalar(1 - wetGroundFactor * 0.14);
+  }
+  world.terrainMat.color.lerp(_seasonTmpGround, lerpAlpha);
+  world.terrainMat.roughness = THREE.MathUtils.damp(
+    world.terrainMat.roughness,
+    0.92 - wetGroundFactor * 0.44 + snowCover * 0.06,
+    2.5,
+    dt,
+  );
+  world.terrainMat.metalness = THREE.MathUtils.damp(
+    world.terrainMat.metalness,
+    0.04 + wetGroundFactor * 0.16,
+    2.5,
+    dt,
+  );
+
+  // Grass tint
+  _seasonTmpGrass.setHex(cfg.grassTintHex);
+  if (snowCover > 0.1) {
+    _seasonTmpGrass.lerp(_seasonTmpSnow, snowCover * 0.6);
+  }
+  world.grassMat.color.lerp(_seasonTmpGrass, lerpAlpha);
+
+  // Pine & Broadleaf foliage tints
+  _seasonTmpPine.setHex(cfg.pineLeafHex);
+  if (snowCover > 0.25) {
+    _seasonTmpPine.lerp(_seasonTmpSnow, (snowCover - 0.25) * 0.35);
+  }
+  for (let i = 0; i < world.pineLeafMats.length; i++) {
+    world.pineLeafMats[i].color.lerp(_seasonTmpPine, lerpAlpha);
+  }
+
+  _seasonTmpBroad.setHex(cfg.broadLeafHex);
+  if (season === 'autumn') {
+    world.broadLeafMats[0]?.color.lerp(_seasonTmpBroad, lerpAlpha);
+    world.broadLeafMats[1]?.color.lerp(_seasonTmpBroadAlt, lerpAlpha);
+  } else {
+    for (let i = 0; i < world.broadLeafMats.length; i++) {
+      world.broadLeafMats[i].color.lerp(_seasonTmpBroad, lerpAlpha);
+    }
+  }
+
+  const targetCanopyScale =
+    season === 'winter' ? 0.66 : season === 'autumn' ? 0.94 : 1.0;
+  for (let i = 0; i < world.broadLeafCanopies.length; i++) {
+    const c = world.broadLeafCanopies[i];
+    const nextS = THREE.MathUtils.damp(c.scale.x, targetCanopyScale, 2.0, dt);
+    c.scale.setScalar(nextS);
+  }
+
+  // Seasonal meadow wildflowers tint & winter dormancy
+  const flowerTargetScale =
+    season === 'winter' ? 0.01 : season === 'autumn' ? 0.65 : season === 'summer' ? 1.08 : 1.0;
+  const nextFlowerY = THREE.MathUtils.damp(world.flowerInstanced.scale.y, flowerTargetScale, 2.2, dt);
+  world.flowerInstanced.scale.set(1, nextFlowerY, 1);
+  world.flowerInstanced.visible = nextFlowerY > 0.04;
+
+  // Water tint, animated ripple offset & wave roughness
+  _seasonTmpWater.setHex(cfg.waterTintHex);
+  world.waterMat.color.lerp(_seasonTmpWater, lerpAlpha);
+  world.waterMat.roughness = THREE.MathUtils.damp(
+    world.waterMat.roughness,
+    0.09 + windStrength * 0.22,
+    2.5,
+    dt,
+  );
+  world.waterBumpTex.offset.x = (elapsed * (0.025 + windStrength * 0.04)) % 1;
+  world.waterBumpTex.offset.y = (elapsed * 0.018) % 1;
+
+  // Wind sway across standing trees (zero allocation)
+  const swayAmp = 0.008 + windStrength * 0.036;
+  const swayFreq = 1.4 + windStrength * 2.4;
+  for (let i = 0; i < world.treeEntries.length; i++) {
+    const entry = world.treeEntries[i];
+    if (!entry.group.visible) continue;
+    entry.group.rotation.z = Math.sin(elapsed * swayFreq + entry.phase) * swayAmp;
+    entry.group.rotation.x = Math.cos(elapsed * swayFreq * 0.8 + entry.phase) * swayAmp * 0.6;
+  }
 }

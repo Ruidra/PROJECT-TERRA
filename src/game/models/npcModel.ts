@@ -21,6 +21,7 @@ export interface NpcVisualRig {
   browL: THREE.Mesh;
   browR: THREE.Mesh;
   mouth: THREE.Mesh;
+  umbrellaGroup: THREE.Group;
 }
 
 export function buildHairMesh(
@@ -418,6 +419,25 @@ export function createNpcModel(appearance: NpcAppearance): NpcVisualRig {
   shadow.position.y = 0.02;
   root.add(shadow);
 
+  // Rain umbrella prop (shown outdoors when raining)
+  const umbrellaGroup = new THREE.Group();
+  const umbrellaPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.6 });
+  const umbrellaCanopyMat = new THREE.MeshStandardMaterial({
+    color: appearance.accentColor,
+    roughness: 0.65,
+    side: THREE.DoubleSide,
+  });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.15, 8), umbrellaPoleMat);
+  shaft.position.set(0.28, 1.48, 0.14);
+  const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.24, 8, 1, true), umbrellaCanopyMat);
+  canopy.position.set(0.28, 1.98, 0.14);
+  canopy.castShadow = true;
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.016, 0.09, 6), umbrellaPoleMat);
+  tip.position.set(0.28, 2.12, 0.14);
+  umbrellaGroup.add(shaft, canopy, tip);
+  umbrellaGroup.visible = false;
+  bodyPivot.add(umbrellaGroup);
+
   return {
     root,
     bodyPivot,
@@ -432,6 +452,7 @@ export function createNpcModel(appearance: NpcAppearance): NpcVisualRig {
     browL,
     browR,
     mouth,
+    umbrellaGroup,
   };
 }
 
@@ -494,8 +515,18 @@ export function animateNpcRig(
   elapsed: number,
   dt: number,
 ): void {
+  // Natural unsynchronized eye blinking when awake
+  if (activity !== 'sleep') {
+    const blinkCycle = (elapsed + (rig.root.id % 19) * 0.37) % 4.3;
+    if (blinkCycle < 0.13) {
+      rig.eyeL.scale.y *= 0.15;
+      rig.eyeR.scale.y *= 0.15;
+    }
+  }
+
   if (activity === 'sleep') {
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, -Math.PI * 0.46, 8, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 8, dt);
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, 0.24, 8, dt);
     rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, 0.06, 8, dt);
     rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, -0.06, 8, dt);
@@ -507,6 +538,7 @@ export function animateNpcRig(
 
   if (activity === 'sit') {
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, -0.06, 10, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 10, dt);
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, -0.34, 10, dt);
     rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, -1.42, 10, dt);
     rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, -1.42, 10, dt);
@@ -525,6 +557,7 @@ export function animateNpcRig(
     const amp = isRun ? 0.72 : 0.46;
     const phase = elapsed * freq;
     rig.bodyPivot.position.y = Math.abs(Math.cos(phase)) * (isRun ? 0.065 : 0.032);
+    rig.bodyPivot.rotation.z = Math.sin(phase) * (isRun ? 0.045 : 0.024);
     rig.leftLegPivot.rotation.x = Math.sin(phase) * amp;
     rig.rightLegPivot.rotation.x = -Math.sin(phase) * amp;
     rig.leftArmPivot.rotation.x = -Math.sin(phase) * amp * 0.75;
@@ -533,6 +566,8 @@ export function animateNpcRig(
     rig.headGroup.rotation.y = Math.sin(elapsed * 1.3) * 0.08;
     return;
   }
+
+  rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 8, dt);
 
   // Stationary poses
   rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, 0, 10, dt);

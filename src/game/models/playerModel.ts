@@ -33,6 +33,7 @@ export interface PlayerVisualRig {
   mouthMesh: THREE.Mesh;
   swingTimer: number;
   equipFlourish: number;
+  baseEyeScaleY: number;
 }
 
 const SET_COLORS: Record<string, { primary: number; accent: number; metal: number }> = {
@@ -292,6 +293,7 @@ export function createPlayerRig(): PlayerVisualRig {
     mouthMesh,
     swingTimer: 0,
     equipFlourish: 0,
+    baseEyeScaleY: 1,
   };
 }
 
@@ -320,8 +322,9 @@ export function applyCharacterCustomization(
   // Face style proportions
   const eyeScaleY =
     profile.faceStyle === 'bright' ? 1.22 : profile.faceStyle === 'keen' ? 0.78 : 1.0;
-  rig.eyeL.scale.set(1, eyeScaleY, 1);
-  rig.eyeR.scale.set(1, eyeScaleY, 1);
+  rig.baseEyeScaleY = profile.expression === 'tired' ? 0.55 : eyeScaleY;
+  rig.eyeL.scale.set(1, rig.baseEyeScaleY, 1);
+  rig.eyeR.scale.set(1, rig.baseEyeScaleY, 1);
 
   // Expression tuning (eyebrows + mouth)
   if (profile.expression === 'happy') {
@@ -341,8 +344,6 @@ export function applyCharacterCustomization(
     rig.browR.position.y = 0.046;
     rig.browL.rotation.z = 0.2;
     rig.browR.rotation.z = -0.2;
-    rig.eyeL.scale.y = 0.55;
-    rig.eyeR.scale.y = 0.55;
     rig.mouthMesh.scale.set(0.75, 0.8, 1);
   } else {
     rig.browL.position.y = 0.054;
@@ -463,12 +464,25 @@ export function animatePlayerRig(
   isGrounded: boolean,
   elapsed: number,
   pose: PlayerPose = 'standing',
+  turnLean = 0,
 ): void {
   if (rig.swingTimer > 0) rig.swingTimer = Math.max(0, rig.swingTimer - dt * 4.5);
   if (rig.equipFlourish > 0) rig.equipFlourish = Math.max(0, rig.equipFlourish - dt * 3.0);
 
+  // Natural blinking (closed when sleeping)
+  if (pose === 'sleeping') {
+    rig.eyeL.scale.y = 0.2;
+    rig.eyeR.scale.y = 0.2;
+  } else {
+    const blinkWin = elapsed % 4.5 < 0.12;
+    const targetEye = blinkWin ? rig.baseEyeScaleY * 0.12 : rig.baseEyeScaleY;
+    rig.eyeL.scale.y = targetEye;
+    rig.eyeR.scale.y = targetEye;
+  }
+
   if (pose === 'sitting') {
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, -0.06, 10, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 10, dt);
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, -0.34, 10, dt);
     rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, -1.45, 10, dt);
     rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, -1.45, 10, dt);
@@ -479,6 +493,7 @@ export function animatePlayerRig(
 
   if (pose === 'sleeping') {
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, -Math.PI * 0.48, 8, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 8, dt);
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, 0.22, 8, dt);
     rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, 0.05, 8, dt);
     rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, -0.05, 8, dt);
@@ -488,6 +503,12 @@ export function animatePlayerRig(
   }
 
   rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, 0, 12, dt);
+  rig.bodyPivot.rotation.z = THREE.MathUtils.damp(
+    rig.bodyPivot.rotation.z,
+    THREE.MathUtils.clamp(turnLean, -0.14, 0.14),
+    10,
+    dt,
+  );
 
   if (!isGrounded) {
     // Jump pose

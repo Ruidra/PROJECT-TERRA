@@ -71,8 +71,8 @@ export const PauseModal: React.FC<Props> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
               <label className="block text-slate-400 mb-1.5">Graphics Preset</label>
-              <div className="grid grid-cols-3 gap-1">
-                {(['low', 'medium', 'high'] as const).map((preset) => (
+              <div className="grid grid-cols-4 gap-1">
+                {(['low', 'medium', 'high', 'ultra'] as const).map((preset) => (
                   <button
                     key={preset}
                     onClick={() =>
@@ -167,6 +167,24 @@ export const PauseModal: React.FC<Props> = ({
               step={0.05}
               display={`${Math.round(settings.sfxVolume * 100)}%`}
               onChange={(v) => onUpdateSettings({ ...settings, sfxVolume: v })}
+            />
+            <SliderField
+              label="Weather & Rain Audio"
+              value={settings.weatherVolume}
+              min={0}
+              max={1}
+              step={0.05}
+              display={`${Math.round(settings.weatherVolume * 100)}%`}
+              onChange={(v) => onUpdateSettings({ ...settings, weatherVolume: v })}
+            />
+            <SliderField
+              label="Days Per Season"
+              value={settings.daysPerSeason}
+              min={4}
+              max={12}
+              step={1}
+              display={`${settings.daysPerSeason} days`}
+              onChange={(v) => onUpdateSettings({ ...settings, daysPerSeason: Math.round(v) })}
             />
           </div>
         </div>

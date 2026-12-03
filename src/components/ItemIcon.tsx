@@ -177,6 +177,221 @@ export const ItemIcon: React.FC<Props> = ({ itemId, size = 28, className = '' })
           </g>
         );
 
+      // Animal Feed, Treats, Toys, Products & Homestead Recipes
+      case 'pet_kibble':
+        return (
+          <g>
+            <path d="M7 19 L10 25 H22 L25 19 Z" fill="#0D9488" stroke="#134E4A" strokeWidth="1.4" />
+            <circle cx="12" cy="17" r="2.2" fill="#B45309" />
+            <circle cx="16" cy="15.5" r="2.2" fill="#92400E" />
+            <circle cx="20" cy="17" r="2.2" fill="#D97706" />
+          </g>
+        );
+      case 'bird_seed':
+        return (
+          <g>
+            <rect x="9" y="9" width="14" height="17" rx="3" fill="#D97706" stroke="#78350F" strokeWidth="1.4" />
+            <ellipse cx="14" cy="16" rx="1.6" ry="2.4" fill="#FEF3C7" />
+            <ellipse cx="18.5" cy="18" rx="1.6" ry="2.4" fill="#FDE68A" />
+            <ellipse cx="15" cy="21" rx="1.5" ry="2" fill="#FBBF24" />
+          </g>
+        );
+      case 'animal_treat':
+        return (
+          <g>
+            <path d="M16 24 C10 19, 7 15, 7 11.5 C7 8.5, 10 7, 13 8.5 C14.5 9.3, 15.4 10.6, 16 11.5 C16.6 10.6, 17.5 9.3, 19 8.5 C22 7, 25 8.5, 25 11.5 C25 15, 22 19, 16 24 Z" fill="#F59E0B" stroke="#92400E" strokeWidth="1.4" />
+          </g>
+        );
+      case 'fresh_hay':
+        return (
+          <g>
+            <rect x="6" y="11" width="20" height="12" rx="2" fill="#EAB308" stroke="#854D0E" strokeWidth="1.5" />
+            <line x1="12" y1="11" x2="12" y2="23" stroke="#92400E" strokeWidth="1.8" />
+            <line x1="20" y1="11" x2="20" y2="23" stroke="#92400E" strokeWidth="1.8" />
+            <line x1="7" y1="15" x2="25" y2="15" stroke="#FEF08A" strokeWidth="1.2" opacity="0.7" />
+          </g>
+        );
+      case 'pet_ball':
+        return (
+          <g>
+            <circle cx="16" cy="16" r="9.5" fill="#EF4444" stroke="#991B1B" strokeWidth="1.5" />
+            <path d="M9 11 Q16 16 23 11" stroke="#F8FAFC" strokeWidth="2.2" fill="none" />
+            <path d="M9 21 Q16 16 23 21" stroke="#F8FAFC" strokeWidth="2.2" fill="none" />
+          </g>
+        );
+      case 'feather_wand':
+        return (
+          <g>
+            <line x1="7" y1="25" x2="20" y2="11" stroke="#94A3B8" strokeWidth="2.6" strokeLinecap="round" />
+            <path d="M20 11 Q26 6 26 12 Q23 15 19 13 Z" fill="#38BDF8" stroke="#0369A1" strokeWidth="1.2" />
+            <path d="M21 13 Q26 12 24 18 Q20 17 19 14 Z" fill="#F472B6" stroke="#9D174D" strokeWidth="1.1" />
+          </g>
+        );
+      case 'chew_bone':
+        return (
+          <g>
+            <rect x="10" y="13.5" width="12" height="5" fill="#F1F5F9" />
+            <circle cx="9.5" cy="13" r="3.2" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.1" />
+            <circle cx="9.5" cy="19" r="3.2" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.1" />
+            <circle cx="22.5" cy="13" r="3.2" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.1" />
+            <circle cx="22.5" cy="19" r="3.2" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.1" />
+          </g>
+        );
+      case 'fresh_egg':
+        return (
+          <g>
+            <path d="M16 6 C11.5 6, 9 13, 9 18.5 C9 23.2, 12 26, 16 26 C20 26, 23 23.2, 23 18.5 C23 13, 20.5 6, 16 6 Z" fill="#FEF3C7" stroke="#D97706" strokeWidth="1.5" />
+            <ellipse cx="13.5" cy="13" rx="1.6" ry="3" fill="#FFFFFF" opacity="0.7" />
+          </g>
+        );
+      case 'fresh_milk':
+        return (
+          <g>
+            <rect x="12" y="5" width="8" height="3.5" rx="1" fill="#38BDF8" />
+            <path d="M11 9 H21 L22 25 H10 Z" fill="#F8FAFC" stroke="#94A3B8" strokeWidth="1.4" />
+            <rect x="11" y="15" width="10" height="5" fill="#38BDF8" opacity="0.35" />
+          </g>
+        );
+      case 'soft_wool':
+        return (
+          <g>
+            <circle cx="13" cy="17" r="5" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.3" />
+            <circle cx="19" cy="17" r="5" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.3" />
+            <circle cx="16" cy="12.5" r="5" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.3" />
+            <circle cx="16" cy="19.5" r="4.5" fill="#F1F5F9" />
+          </g>
+        );
+      case 'truffle_mushroom':
+        return (
+          <g>
+            <ellipse cx="16" cy="17" rx="9" ry="7.5" fill="#5C3A21" stroke="#29170B" strokeWidth="1.5" />
+            <circle cx="13" cy="15" r="1.4" fill="#A16207" />
+            <circle cx="19" cy="18" r="1.6" fill="#A16207" />
+            <circle cx="16" cy="13.5" r="1.1" fill="#D97706" />
+          </g>
+        );
+      case 'hearty_omelet':
+        return (
+          <g>
+            <ellipse cx="16" cy="17" rx="10.5" ry="6.5" fill="#FACC15" stroke="#B45309" strokeWidth="1.5" />
+            <path d="M10 17 Q16 14 22 17" stroke="#16A34A" strokeWidth="2" fill="none" />
+            <circle cx="14" cy="15" r="1.2" fill="#EF4444" />
+          </g>
+        );
+      case 'warm_cheese_bread':
+        return (
+          <g>
+            <path d="M7 19 C7 11, 25 11, 25 19 L24 24 H8 Z" fill="#D97706" stroke="#78350F" strokeWidth="1.5" />
+            <path d="M11 14 L14 17 M16 13 L19 17 M20 14 L22 17" stroke="#FEF08A" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
+        );
+      case 'pet_bed_item':
+        return (
+          <g>
+            <ellipse cx="16" cy="19" rx="10.5" ry="6" fill="#0D9488" stroke="#115E59" strokeWidth="1.5" />
+            <ellipse cx="16" cy="19" rx="6.5" ry="3.4" fill="#F59E0B" />
+          </g>
+        );
+      case 'pet_house_item':
+      case 'chicken_coop_item':
+      case 'animal_barn_item':
+        return (
+          <g>
+            <polygon points="16,5 27,14 24,14 24,25 8,25 8,14 5,14" fill={itemId === 'animal_barn_item' ? '#B91C1C' : '#B45309'} stroke="#FEF3C7" strokeWidth="1.3" />
+            <rect x="13" y="16" width="6" height="9" rx="1" fill="#1E293B" />
+          </g>
+        );
+      case 'feeding_trough_item':
+        return (
+          <g>
+            <rect x="6" y="14" width="20" height="8" rx="1.5" fill="#78350F" stroke="#451A03" strokeWidth="1.4" />
+            <rect x="8" y="12" width="16" height="3.5" rx="1" fill="#EAB308" />
+          </g>
+        );
+      case 'spring_turnip_seed':
+      case 'sunberry_seed':
+      case 'autumn_pumpkin_seed':
+      case 'frostroot_seed': {
+        const pouchCol =
+          itemId === 'spring_turnip_seed'
+            ? '#34D399'
+            : itemId === 'sunberry_seed'
+              ? '#F59E0B'
+              : itemId === 'autumn_pumpkin_seed'
+                ? '#F97316'
+                : '#38BDF8';
+        return (
+          <g>
+            <rect x="8" y="8" width="16" height="18" rx="3" fill="#78350F" stroke="#FDE68A" strokeWidth="1.3" />
+            <circle cx="16" cy="17" r="4.5" fill={pouchCol} />
+            <path d="M16 12 V9" stroke="#4ADE80" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
+        );
+      }
+      case 'spring_turnip':
+        return (
+          <g>
+            <path d="M16 12 C11 12, 9 17, 11 22 C13 25, 19 25, 21 22 C23 17, 21 12, 16 12 Z" fill="#F8FAFC" stroke="#C084FC" strokeWidth="1.8" />
+            <path d="M16 12 L13 6 M16 12 L19 6" stroke="#22C55E" strokeWidth="2.2" strokeLinecap="round" />
+          </g>
+        );
+      case 'sunberry':
+        return (
+          <g>
+            <circle cx="13" cy="18" r="4.5" fill="#F59E0B" stroke="#B45309" strokeWidth="1.2" />
+            <circle cx="20" cy="17" r="4.5" fill="#FACC15" stroke="#B45309" strokeWidth="1.2" />
+            <path d="M16 12 L16 7 L20 9" stroke="#22C55E" strokeWidth="2" fill="none" strokeLinecap="round" />
+          </g>
+        );
+      case 'autumn_pumpkin':
+        return (
+          <g>
+            <ellipse cx="16" cy="18" rx="9.5" ry="7.5" fill="#EA580C" stroke="#7C2D12" strokeWidth="1.5" />
+            <ellipse cx="16" cy="18" rx="4.5" ry="7.5" fill="#F97316" stroke="#7C2D12" strokeWidth="1.1" />
+            <path d="M16 10 Q17 6 20 6" stroke="#65A30D" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          </g>
+        );
+      case 'frostroot':
+        return (
+          <g>
+            <polygon points="16,10 21,16 18,26 14,26 11,16" fill="#7DD3FC" stroke="#0284C7" strokeWidth="1.5" />
+            <path d="M16 10 L13 5 M16 10 L19 5" stroke="#BAE6FD" strokeWidth="2" strokeLinecap="round" />
+          </g>
+        );
+      case 'harvest_stew':
+        return (
+          <g>
+            <path d="M7 15 H25 L23 24 H9 Z" fill="#9A3412" stroke="#FDE68A" strokeWidth="1.4" />
+            <ellipse cx="16" cy="15" rx="8.5" ry="2.6" fill="#F59E0B" />
+            <circle cx="13" cy="14.5" r="1.4" fill="#22C55E" />
+            <circle cx="19" cy="15" r="1.4" fill="#FDE047" />
+          </g>
+        );
+      case 'sunberry_tart':
+        return (
+          <g>
+            <path d="M7 18 H25 L23 24 H9 Z" fill="#D97706" stroke="#78350F" strokeWidth="1.4" />
+            <ellipse cx="16" cy="17" rx="8.5" ry="3.2" fill="#FACC15" stroke="#B45309" strokeWidth="1.2" />
+            <circle cx="16" cy="16" r="2.2" fill="#F97316" />
+          </g>
+        );
+      case 'garden_plot_item':
+        return (
+          <g>
+            <rect x="6" y="16" width="20" height="8" rx="1.5" fill="#78350F" stroke="#451A03" strokeWidth="1.4" />
+            <rect x="8" y="14" width="16" height="4" fill="#3F2A1D" />
+            <path d="M12 14 V9 M16 14 V8 M20 14 V10" stroke="#4ADE80" strokeWidth="2" strokeLinecap="round" />
+          </g>
+        );
+      case 'greenhouse_item':
+        return (
+          <g>
+            <path d="M6 25 V14 Q16 5 26 14 V25 Z" fill="#7DD3FC" fillOpacity="0.45" stroke="#BAE6FD" strokeWidth="1.6" />
+            <line x1="16" y1="9" x2="16" y2="25" stroke="#E2E8F0" strokeWidth="1.3" />
+            <line x1="6" y1="16" x2="26" y2="16" stroke="#E2E8F0" strokeWidth="1.3" />
+          </g>
+        );
+
       // Equipment & Backpacks
       case 'basic_backpack':
       case 'expedition_pack': {
@@ -267,6 +482,20 @@ export function buildingToIconId(type: BuildingType): string {
       return 'wooden_shelter_item';
     case 'wooden_house':
       return 'wooden_house_item';
+    case 'pet_bed':
+      return 'pet_bed_item';
+    case 'pet_house':
+      return 'pet_house_item';
+    case 'chicken_coop':
+      return 'chicken_coop_item';
+    case 'animal_barn':
+      return 'animal_barn_item';
+    case 'feeding_trough':
+      return 'feeding_trough_item';
+    case 'garden_plot':
+      return 'garden_plot_item';
+    case 'greenhouse':
+      return 'greenhouse_item';
     default:
       return 'stone';
   }

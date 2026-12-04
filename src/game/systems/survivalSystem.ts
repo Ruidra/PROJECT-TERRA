@@ -1,11 +1,45 @@
 import { BUILDINGS } from '../data/items';
 import { QUESTS } from '../data/quests';
+import { RECIPES } from '../data/recipes';
 import {
+  ItemDefinition,
   PlacedBuilding,
+  SeasonId,
   SurvivalStats,
   TerraSaveData,
 } from '../types/game';
 import { getEquipmentBonuses } from './inventorySystem';
+
+export interface FoodSurvivalResult {
+  hungerRestore: number;
+  thirstRestore: number;
+  healthRestore: number;
+  staminaRestore: number;
+  restRestore: number;
+  tempRestore: number;
+  bonusApplied: boolean;
+  bonusLabel?: string;
+}
+
+export function computeFoodSurvivalEffects(
+  def: ItemDefinition,
+  currentSeason: SeasonId,
+): FoodSurvivalResult {
+  const base = def.stats ?? {};
+  const seasonal = def.seasonalBonus;
+  const bonusApplied = Boolean(seasonal && seasonal.seasons.includes(currentSeason));
+  const extra = bonusApplied && seasonal ? seasonal.extraStats : {};
+  return {
+    hungerRestore: (base.hungerRestore ?? 0) + (extra.hungerRestore ?? 0),
+    thirstRestore: (base.thirstRestore ?? 0) + (extra.thirstRestore ?? 0),
+    healthRestore: (base.healthRestore ?? 0) + (extra.healthRestore ?? 0),
+    staminaRestore: (base.staminaRestore ?? 0) + (extra.staminaRestore ?? 0),
+    restRestore: (base.restRestore ?? 0) + (extra.restRestore ?? 0),
+    tempRestore: (base.tempRestore ?? 0) + (extra.tempRestore ?? 0),
+    bonusApplied,
+    bonusLabel: bonusApplied ? seasonal?.label : undefined,
+  };
+}
 
 export function stepSurvivalStats(
   stats: SurvivalStats,
@@ -19,6 +53,7 @@ export function stepSurvivalStats(
   rainIntensity = 0,
   windStrength = 0,
   playerInsideHouse = false,
+  inGreenhouse = false,
 ): SurvivalStats {
   const next = { ...stats, wetness: stats.wetness ?? 0 };
 
@@ -44,9 +79,10 @@ export function stepSurvivalStats(
   next.thirst = Math.max(0, next.thirst - dt * 0.072 * (isSprinting ? 1.5 : 1));
   next.rest = Math.max(0, next.rest - dt * 0.042);
 
-  // Check proximity to warm campfires or shelters
+  // Check proximity to warm campfires, shelters, house interior, or greenhouse
+  const isIndoors = playerInsideHouse || inGreenhouse;
   let nearWarmth = hasLantern ? 2.5 : 0;
-  let nearShelter = playerInsideHouse;
+  let nearShelter = isIndoors;
   for (const b of buildings) {
     const def = BUILDINGS[b.type];
     const dist = Math.hypot(playerPos.x - b.position[0], playerPos.z - b.position[2]);
@@ -55,13 +91,15 @@ export function stepSurvivalStats(
   }
   if (playerInsideHouse) {
     nearWarmth += 4.5;
+  } else if (inGreenhouse) {
+    nearWarmth += 3.0;
   }
 
   // Rain wetness accumulation vs shelter/hearth drying
   if (!nearShelter && rainIntensity > 0.12) {
     next.wetness = Math.min(100, next.wetness + dt * (1.8 + rainIntensity * 4.4));
   } else {
-    const drySpeed = nearWarmth > 4 ? 7.5 : playerInsideHouse ? 4.2 : 1.6 + windStrength * 1.1;
+    const drySpeed = nearWarmth > 4 ? 7.5 : isIndoors ? 4.2 : 1.6 + windStrength * 1.1;
     next.wetness = Math.max(0, next.wetness - dt * drySpeed);
   }
 
@@ -129,7 +167,7 @@ export function evaluateQuests(save: TerraSaveData): {
   check(
     'quest_unlock_research',
     hasBuilding(['research_station']) &&
-      save.unlockedRecipes.length > 23, // more than default unlocked count
+      RECIPES.some((r) => !r.unlockedByDefault && save.unlockedRecipes.includes(r.id)),
   );
   check(
     'quest_rare_creature',

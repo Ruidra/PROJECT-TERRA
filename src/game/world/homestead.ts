@@ -8,6 +8,12 @@ export interface HomeBoxCollider {
   label?: string;
 }
 
+export interface ChimneySmokePuff {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
+  phase: number;
+}
+
 export interface HomesteadRig {
   root: THREE.Group;
   roofGroup: THREE.Group;
@@ -20,6 +26,7 @@ export interface HomesteadRig {
   bedLampLight: THREE.PointLight;
   windowMats: THREE.MeshStandardMaterial[];
   hearthFlame: THREE.Mesh;
+  chimneyPuffs: ChimneySmokePuff[];
 }
 
 export const HOME_BOUNDS = {
@@ -314,9 +321,76 @@ export function buildHomestead(scene: THREE.Scene): HomesteadRig {
 
   const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.38, 0.72), woodMat);
   coffeeTable.position.set(3.2, fy + 0.19, 5.8);
+  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.12, 8), pillowMat);
+  mug.position.set(3.45, fy + 0.44, 5.75);
   const bookshelf = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.75, 1.35), woodMat);
   bookshelf.position.set(6.18, fy + 0.88, 5.4);
-  root.add(coffeeTable, bookshelf);
+  root.add(coffeeTable, mug, bookshelf);
+
+  // Bookshelf colored book spines
+  const bookPalette = [0xb91c1c, 0x1d4ed8, 0x047857, 0xd97706, 0x7e22ce];
+  for (let b = 0; b < 10; b++) {
+    const book = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.24, 0.07),
+      new THREE.MeshStandardMaterial({ color: bookPalette[b % bookPalette.length], roughness: 0.72 }),
+    );
+    const shelfRow = b < 5 ? 0.56 : 1.16;
+    const slotOffset = ((b % 5) - 2) * 0.18;
+    book.position.set(6.02, fy + shelfRow, 5.4 + slotOffset);
+    root.add(book);
+  }
+
+  // Nursery Corner: Kids Play Rug, Wooden Cradle & Toy Blocks (South-West Indoor Corner)
+  const playRug = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.15, 1.15, 0.02, 18),
+    new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.92 }),
+  );
+  playRug.position.set(-1.35, fy + 0.014, 9.75);
+  const cradleBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 0.64), bedFrameMat);
+  cradleBody.position.set(-1.55, fy + 0.34, 9.7);
+  const cradleBlanket = new THREE.Mesh(
+    new THREE.BoxGeometry(0.82, 0.12, 0.54),
+    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.86 }),
+  );
+  cradleBlanket.position.set(-1.55, fy + 0.48, 9.7);
+  const toyBlockA = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.14, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.65 }),
+  );
+  toyBlockA.position.set(-0.78, fy + 0.09, 10.25);
+  const toyBlockB = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.14, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 }),
+  );
+  toyBlockB.position.set(-0.6, fy + 0.09, 10.12);
+  toyBlockB.rotation.y = 0.5;
+  root.add(playRug, cradleBody, cradleBlanket, toyBlockA, toyBlockB);
+
+  // Indoor Potted Plant beside West Wall & Porch Flower Planter Box
+  const potMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.78 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.82 });
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.34, 10), potMat);
+  pot.position.set(-2.1, fy + 0.17, 11.25);
+  const fern = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), leafMat);
+  fern.position.set(-2.1, fy + 0.52, 11.25);
+  root.add(pot, fern);
+
+  const porchPlanter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 0.34), darkWoodMat);
+  porchPlanter.position.set(0.35, baseY + 0.24, 12.28);
+  const porchSoil = new THREE.Mesh(
+    new THREE.BoxGeometry(0.96, 0.08, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.95 }),
+  );
+  porchSoil.position.set(0.35, baseY + 0.34, 12.28);
+  root.add(porchPlanter, porchSoil);
+  for (let f = 0; f < 4; f++) {
+    const fl = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.11, 0),
+      new THREE.MeshStandardMaterial({ color: f % 2 === 0 ? 0xf472b6 : 0xfacc15, roughness: 0.7 }),
+    );
+    fl.position.set(-0.02 + f * 0.24, baseY + 0.44, 12.28);
+    root.add(fl);
+  }
 
   // 3. KITCHEN & DINING (East / South-East)
   const counter = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.9, 2.95), woodMat);
@@ -330,9 +404,16 @@ export function buildHomestead(scene: THREE.Scene): HomesteadRig {
   kettle.position.set(5.92, fy + 1.08, 9.25);
   root.add(counter, stoveTop, kettle);
 
-  // Dining Table + 2 Chairs
+  // Dining Table + Plates, Fruit Bowl & 2 Chairs
   const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.1, 0.92), woodMat);
   tableTop.position.set(3.8, fy + 0.76, 10.2);
+  const fruitBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.12, 0.1, 12), brassMat);
+  fruitBowl.position.set(3.8, fy + 0.85, 10.2);
+  const plateA = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.025, 12), pillowMat);
+  plateA.position.set(3.8, fy + 0.82, 10.48);
+  const plateB = plateA.clone();
+  plateB.position.z = 9.92;
+  root.add(fruitBowl, plateA, plateB);
   for (const [lx, lz] of [
     [3.22, 9.82],
     [4.38, 9.82],
@@ -388,11 +469,32 @@ export function buildHomestead(scene: THREE.Scene): HomesteadRig {
   gableFront.position.set(2.0, HOME_BOUNDS.floorY + 3.55, 11.95);
   const gableBack = gableFront.clone();
   gableBack.position.z = 3.98;
-  roofGroup.add(roofL, roofR, ridge, gableFront, gableBack);
+  const roofChimney = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.85, 0.56), stoneMat);
+  roofChimney.position.set(3.2, HOME_BOUNDS.floorY + 4.35, 4.42);
+  const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.72), darkWoodMat);
+  chimneyCap.position.set(3.2, HOME_BOUNDS.floorY + 5.28, 4.42);
+  roofGroup.add(roofL, roofR, ridge, gableFront, gableBack, roofChimney, chimneyCap);
+
+  // Rising chimney smoke puffs
+  const smokeGeo = new THREE.SphereGeometry(0.24, 8, 8);
+  const chimneyPuffs: ChimneySmokePuff[] = [];
+  for (let i = 0; i < 8; i++) {
+    const smMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 1,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const puff = new THREE.Mesh(smokeGeo, smMat);
+    puff.position.set(3.2, HOME_BOUNDS.floorY + 5.4, 4.42);
+    roofGroup.add(puff);
+    chimneyPuffs.push({ mesh: puff, mat: smMat, phase: i / 8 });
+  }
   root.add(roofGroup);
 
   root.traverse((obj) => {
-    if ((obj as THREE.Mesh).isMesh) {
+    if ((obj as THREE.Mesh).isMesh && !chimneyPuffs.some((p) => p.mesh === obj)) {
       obj.castShadow = true;
       obj.receiveShadow = true;
     }
@@ -412,6 +514,7 @@ export function buildHomestead(scene: THREE.Scene): HomesteadRig {
     bedLampLight,
     windowMats,
     hearthFlame,
+    chimneyPuffs,
   };
 }
 
@@ -457,4 +560,20 @@ export function updateHomestead(
 
   rig.ceilingLight.intensity = isPlayerInside ? (isNight ? 1.75 : 1.35) : isNight ? 0.65 : 0.15;
   rig.bedLampLight.intensity = isPlayerInside || isNight ? 1.05 : 0.25;
+
+  // Chimney smoke rising above cottage roof
+  if (!isPlayerInside) {
+    for (let i = 0; i < rig.chimneyPuffs.length; i++) {
+      const p = rig.chimneyPuffs[i];
+      const cycle = (elapsed * 0.22 + p.phase) % 1;
+      p.mesh.position.set(
+        3.2 + cycle * 0.9 + Math.sin(elapsed * 1.4 + i) * 0.14,
+        HOME_BOUNDS.floorY + 5.38 + cycle * 3.1,
+        4.42 + Math.cos(elapsed * 1.1 + i) * 0.12,
+      );
+      const sc = 0.7 + cycle * 1.65;
+      p.mesh.scale.setScalar(sc);
+      p.mat.opacity = Math.sin(cycle * Math.PI) * 0.34;
+    }
+  }
 }

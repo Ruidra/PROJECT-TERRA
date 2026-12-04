@@ -47,12 +47,20 @@ export type BuildingType =
   | 'garden_plot'
   | 'greenhouse';
 
+export type CreatureBehaviorRole = 'flee' | 'territorial_charge' | 'forage';
+
 export type CreatureSpeciesId =
   | 'moss_pika'
   | 'skyfin_finch'
   | 'sylvan_stag'
   | 'terradon_crusher'
-  | 'astral_lumina';
+  | 'astral_lumina'
+  | 'meadow_fox'
+  | 'wild_boar'
+  | 'timber_wolf'
+  | 'river_otter'
+  | 'river_trout'
+  | 'crystal_shark';
 
 export interface ItemStats {
   damage?: number;
@@ -70,6 +78,7 @@ export interface ItemStats {
   hungerRestore?: number;
   thirstRestore?: number;
   healthRestore?: number;
+  staminaRestore?: number;
   restRestore?: number;
   tempRestore?: number;
 }
@@ -89,6 +98,11 @@ export interface ItemDefinition {
   plantsCropId?: GardenCropId;
   armorSet?: 'protective' | 'explorer' | 'reinforced' | 'energy';
   stats?: ItemStats;
+  seasonalBonus?: {
+    seasons: SeasonId[];
+    label: string;
+    extraStats: Partial<ItemStats>;
+  };
 }
 
 export interface InventoryItemInstance {
@@ -125,6 +139,9 @@ export interface CraftingRecipe {
   unlockedByDefault: boolean;
   researchCost?: RecipeIngredient[];
   researchXpReward?: number;
+  allowedSeasons?: SeasonId[];
+  bonusSeasons?: SeasonId[];
+  seasonalTag?: string;
 }
 
 export interface BuildingDefinition {
@@ -269,7 +286,9 @@ export type GardenCropId =
   | 'spring_turnip'
   | 'sunberry'
   | 'autumn_pumpkin'
-  | 'frostroot';
+  | 'frostroot'
+  | 'emerald_herb'
+  | 'starfruit_melon';
 
 export interface GardenPlotState {
   id: string;
@@ -281,12 +300,14 @@ export interface GardenPlotState {
   protectedByGreenhouse: boolean;
   stormDamaged: boolean;
   plantedDay: number | null;
+  greenhouseId?: string;
 }
 
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface GameSettings {
   graphicsPreset: GraphicsPreset;
+  bloomEnabled?: boolean;
   cameraSensitivity: number; // 0.4 .. 2.0
   masterVolume: number; // 0 .. 1
   musicVolume: number; // 0 .. 1
@@ -455,6 +476,10 @@ export interface FamilyChildMember {
   };
   favoriteToy: string;
   carried: boolean;
+  obedience?: number; // 0..100
+  mischiefReason?: string | null;
+  timeOutUntilTime?: number | null;
+  choresCompleted?: number;
 }
 
 export interface FamilyPhotoRecord {
@@ -584,7 +609,7 @@ export interface VehicleOwnershipState {
   activeVehicleId: string | null;
 }
 
-export type PetSpeciesId = 'dog' | 'cat' | 'rabbit' | 'parrot' | 'songbird';
+export type PetSpeciesId = 'dog' | 'cat' | 'rabbit' | 'parrot' | 'songbird' | 'fox' | 'turtle';
 
 export type FarmAnimalSpeciesId =
   | 'chicken'
@@ -593,7 +618,9 @@ export type FarmAnimalSpeciesId =
   | 'sheep'
   | 'duck'
   | 'pig'
-  | 'horse';
+  | 'horse'
+  | 'alpaca'
+  | 'goose';
 
 export type PetCommandKind = 'sit' | 'stay' | 'spin' | 'follow';
 
@@ -726,7 +753,9 @@ export interface WorldInteractionTarget {
     | 'farm_animal'
     | 'farm_trough'
     | 'farm_storage'
-    | 'garden_plot';
+    | 'garden_plot'
+    | 'fish_catch'
+    | 'child';
   id: string;
   label: string;
   subLabel?: string;

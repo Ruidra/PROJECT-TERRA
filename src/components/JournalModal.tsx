@@ -114,13 +114,19 @@ export const JournalModal: React.FC<Props> = ({ save, onClose, onClaimQuest }) =
               {speciesList.map((sp) => {
                 const record = save.discoveredCreatures[sp.id as CreatureSpeciesId];
                 const rarity = RARITY_META[sp.rarity];
+                const aiBadge =
+                  sp.behaviorRole === 'territorial_charge'
+                    ? { label: 'Territorial Charger', cls: 'bg-rose-500/20 text-rose-300 border-rose-400/30' }
+                    : sp.behaviorRole === 'flee'
+                      ? { label: 'Flees Threat', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/30' }
+                      : { label: 'Active Forager', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' };
                 return (
                   <div
                     key={sp.id}
                     className="p-4 rounded-xl bg-slate-900/90 border space-y-2"
                     style={{ borderColor: record ? rarity.border : 'rgba(255,255,255,0.08)' }}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-semibold text-sm text-white">
                           {record ? sp.name : 'Undiscovered Species'}
@@ -129,11 +135,16 @@ export const JournalModal: React.FC<Props> = ({ save, onClose, onClaimQuest }) =
                           {sp.classification} · <span style={{ color: rarity.color }}>{rarity.label}</span>
                         </div>
                       </div>
-                      {record && (
-                        <span className="text-xs font-mono-num text-teal-300">
-                          Sightings: {record.sightings}
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${aiBadge.cls}`}>
+                          {aiBadge.label}
                         </span>
-                      )}
+                        {record && (
+                          <span className="text-[11px] font-mono-num text-teal-300">
+                            Sightings: {record.sightings}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-slate-300 leading-relaxed">
                       {record

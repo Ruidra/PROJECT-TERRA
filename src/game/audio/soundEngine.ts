@@ -1,5 +1,7 @@
 import { FarmAnimalSpeciesId, GameSettings, PetSpeciesId } from '../types/game';
 
+export type FootstepSurface = 'grass' | 'wood' | 'stone' | 'water';
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -13,6 +15,7 @@ class SoundEngine {
   private windFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private rainFilter: BiquadFilterNode | null = null;
+  private shortNoiseBuf: AudioBuffer | null = null;
   private musicTimer: number | null = null;
   private settings: GameSettings | null = null;
   private worldTimeHour = 9.0;
@@ -63,12 +66,16 @@ class SoundEngine {
     const windData = windBuf.getChannelData(0);
     const rainBuf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
     const rainData = rainBuf.getChannelData(0);
+    const shortLen = Math.floor(this.ctx.sampleRate * 0.25);
+    this.shortNoiseBuf = this.ctx.createBuffer(1, shortLen, this.ctx.sampleRate);
+    const shortData = this.shortNoiseBuf.getChannelData(0);
     let last = 0;
     for (let i = 0; i < bufLen; i++) {
       const white = Math.random() * 2 - 1;
       last = (last + 0.02 * white) / 1.02;
       windData[i] = last * 2.4;
       rainData[i] = white * 0.5;
+      if (i < shortLen) shortData[i] = white;
     }
 
     const windSrc = this.ctx.createBufferSource();
@@ -210,20 +217,101 @@ class SoundEngine {
     this.tone(540, 680, 0.055, 'sine', 0.08);
   }
 
-  public playFootstep(isSprint: boolean): void {
-    if (!this.ctx || !this.sfxGain) return;
+  private noiseBurst(freq: number, q: number, dur: number, vol: number, type: BiquadFilterType = 'bandpass'): void {
+    if (!this.ctx || !this.sfxGain || !this.shortNoiseBuf || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.shortNoiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(freq, now);
+    filter.Q.setValueAtTime(q, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + dur + 0.01);
+  }
+
+  public playFootstep(isSprint: boolean, surface: FootstepSurface = 'grass'): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const pitchJitter = 0.92 + Math.random() * 0.16;
+
+    if (surface === 'water') {
+      this.noiseBurst(1100 * pitchJitter, 0.9, isSprint ? 0.13 : 0.09, isSprint ? 0.09 : 0.06, 'bandpass');
+      this.tone(320 * pitchJitter, 190, 0.08, 'sine', isSprint ? 0.06 : 0.04);
+      return;
+    }
+
+    if (surface === 'wood') {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((isSprint ? 175 : 145) * pitchJitter, now);
+      osc.frequency.exponentialRampToValueAtTime(64, now + 0.065);
+      g.gain.setValueAtTime(isSprint ? 0.095 : 0.06, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.085);
+      return;
+    }
+
+    if (surface === 'stone') {
+      this.noiseBurst(2200 * pitchJitter, 1.4, 0.04, isSprint ? 0.055 : 0.035, 'highpass');
+      this.tone((isSprint ? 210 : 175) * pitchJitter, 82, 0.055, 'triangle', isSprint ? 0.075 : 0.05);
+      return;
+    }
+
+    // Grass / earth step: soft thud + subtle blade rustle
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(isSprint ? 120 : 95, now);
-    osc.frequency.exponentialRampToValueAtTime(45, now + 0.07);
-    g.gain.setValueAtTime(isSprint ? 0.09 : 0.055, now);
+    osc.frequency.setValueAtTime((isSprint ? 118 : 94) * pitchJitter, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.07);
+    g.gain.setValueAtTime(isSprint ? 0.082 : 0.048, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(g);
     g.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.09);
+    this.noiseBurst(1600 * pitchJitter, 0.8, 0.055, isSprint ? 0.032 : 0.018, 'bandpass');
+  }
+
+  public playLand(intensity = 1, surface: FootstepSurface = 'grass'): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const scale = Math.max(0.4, Math.min(1.5, intensity));
+    if (surface === 'water') {
+      this.playSplash(scale);
+      return;
+    }
+    const baseF = surface === 'wood' ? 145 : surface === 'stone' ? 185 : 105;
+    this.tone(baseF, 44, 0.12, 'triangle', 0.11 * scale);
+    this.noiseBurst(surface === 'stone' ? 1800 : 950, 0.9, 0.08, 0.045 * scale, 'bandpass');
+  }
+
+  public playSplash(intensity = 1): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const scale = Math.max(0.4, Math.min(1.5, intensity));
+    this.noiseBurst(1250, 0.75, 0.18, 0.1 * scale, 'bandpass');
+    this.tone(440, 210, 0.12, 'sine', 0.05 * scale);
+  }
+
+  public playNodeBreak(kind: 'tree' | 'stone' | 'iron' | 'crystal' | 'bush'): void {
+    if (kind === 'crystal') {
+      this.tone(1046, 1568, 0.24, 'sine', 0.11);
+    } else if (kind === 'tree' || kind === 'bush') {
+      this.tone(150, 62, 0.2, 'triangle', 0.14);
+      this.noiseBurst(1200, 0.9, 0.12, 0.06, 'bandpass');
+    } else {
+      this.tone(240, 78, 0.16, 'square', 0.09);
+      this.noiseBurst(1900, 1.1, 0.1, 0.05, 'bandpass');
+    }
   }
 
   public playJump(): void {
@@ -304,6 +392,26 @@ class SoundEngine {
     setTimeout(() => this.tone(659.25, 783.99, 0.24, 'sine', 0.09), 120);
   }
 
+  public playFireIgnite(): void {
+    this.noiseBurst(760, 0.7, 0.24, 0.16, 'bandpass');
+    this.tone(240, 95, 0.22, 'sawtooth', 0.1);
+  }
+
+  public playExtinguishSteam(): void {
+    this.noiseBurst(2600, 0.5, 0.36, 0.18, 'highpass');
+    this.tone(620, 280, 0.18, 'sine', 0.09);
+  }
+
+  public playBeastRoar(): void {
+    this.tone(140, 62, 0.38, 'sawtooth', 0.11);
+    setTimeout(() => this.tone(110, 52, 0.28, 'triangle', 0.09), 100);
+  }
+
+  public playFishSplash(): void {
+    this.noiseBurst(1350, 1.0, 0.14, 0.12, 'bandpass');
+    this.tone(480, 640, 0.1, 'sine', 0.08);
+  }
+
   public playPetSound(species: PetSpeciesId): void {
     switch (species) {
       case 'dog':
@@ -324,6 +432,13 @@ class SoundEngine {
       case 'songbird':
         this.tone(1900, 2550, 0.09, 'sine', 0.08);
         setTimeout(() => this.tone(2300, 2900, 0.09, 'sine', 0.07), 100);
+        break;
+      case 'fox':
+        this.tone(720, 1080, 0.11, 'triangle', 0.09);
+        setTimeout(() => this.tone(960, 640, 0.12, 'triangle', 0.08), 110);
+        break;
+      case 'turtle':
+        this.tone(210, 170, 0.12, 'sine', 0.06);
         break;
     }
   }
@@ -355,6 +470,13 @@ class SoundEngine {
       case 'horse':
         this.tone(490, 740, 0.16, 'triangle', 0.09);
         setTimeout(() => this.tone(720, 340, 0.25, 'triangle', 0.08), 160);
+        break;
+      case 'alpaca':
+        this.tone(310, 380, 0.22, 'sine', 0.08);
+        break;
+      case 'goose':
+        this.tone(510, 390, 0.16, 'sawtooth', 0.08);
+        setTimeout(() => this.tone(540, 420, 0.16, 'sawtooth', 0.07), 165);
         break;
     }
   }

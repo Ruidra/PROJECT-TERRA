@@ -6,6 +6,8 @@ import {
   getMaxCarryWeight,
   getTotalSlots,
 } from '../game/systems/inventorySystem';
+import { formatSeasonNames } from '../game/systems/craftingSystem';
+import { computeFoodSurvivalEffects } from '../game/systems/survivalSystem';
 import {
   InventoryItemInstance,
   ItemCategory,
@@ -295,7 +297,68 @@ export const InventoryModal: React.FC<Props> = ({
                       <div className="text-right text-sky-300">+{selectedDef.stats.defense}</div>
                     </>
                   )}
+                  {selectedDef.category === 'food' &&
+                    selectedDef.stats &&
+                    (() => {
+                      const fx = computeFoodSurvivalEffects(selectedDef, save.seasonState.season);
+                      return (
+                        <>
+                          {fx.hungerRestore !== 0 && (
+                            <>
+                              <div className="text-slate-400">Hunger</div>
+                              <div className="text-right text-amber-300">+{fx.hungerRestore}</div>
+                            </>
+                          )}
+                          {fx.thirstRestore !== 0 && (
+                            <>
+                              <div className="text-slate-400">Thirst</div>
+                              <div className="text-right text-sky-300">+{fx.thirstRestore}</div>
+                            </>
+                          )}
+                          {fx.healthRestore !== 0 && (
+                            <>
+                              <div className="text-slate-400">Health</div>
+                              <div className="text-right text-emerald-300">+{fx.healthRestore}</div>
+                            </>
+                          )}
+                          {fx.staminaRestore !== 0 && (
+                            <>
+                              <div className="text-slate-400">Stamina</div>
+                              <div className="text-right text-teal-300">+{fx.staminaRestore}</div>
+                            </>
+                          )}
+                          {fx.restRestore !== 0 && (
+                            <>
+                              <div className="text-slate-400">Rest</div>
+                              <div className="text-right text-indigo-300">+{fx.restRestore}</div>
+                            </>
+                          )}
+                          {fx.tempRestore !== 0 && (
+                            <>
+                              <div className="text-slate-400">Body Warmth</div>
+                              <div className="text-right text-orange-300">
+                                {fx.tempRestore > 0 ? `+${fx.tempRestore.toFixed(1)}°C` : `${fx.tempRestore.toFixed(1)}°C`}
+                              </div>
+                            </>
+                          )}
+                        </>
+                      );
+                    })()}
                 </div>
+
+                {selectedDef.seasonalBonus && (
+                  <div
+                    className={`text-[11px] px-3 py-2 rounded-xl border ${
+                      selectedDef.seasonalBonus.seasons.includes(save.seasonState.season)
+                        ? 'bg-teal-950/60 border-teal-400/40 text-teal-200'
+                        : 'bg-slate-900/70 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    {selectedDef.seasonalBonus.seasons.includes(save.seasonState.season)
+                      ? `In-Season Bonus Active (${selectedDef.seasonalBonus.label})`
+                      : `Seasonal Bonus in ${formatSeasonNames(selectedDef.seasonalBonus.seasons)}`}
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   {selectedDef.equipSlot && (

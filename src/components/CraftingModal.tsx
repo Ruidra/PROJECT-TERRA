@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Hammer, Sparkles, Wrench, X } from 'lucide-react';
 import { ITEMS, RARITY_META } from '../game/data/items';
+import { RECIPES } from '../game/data/recipes';
 import {
+  formatSeasonNames,
   getLockedResearchRecipes,
   getRecipesForStation,
   getRepairCost,
   getUpgradeCost,
+  isRecipeAllowedInSeason,
   validateCraft,
 } from '../game/systems/craftingSystem';
-import { countItemInInventory } from '../game/systems/inventorySystem';
+import { countItemInInventory, getTotalSlots } from '../game/systems/inventorySystem';
+import { SEASON_CONFIGS } from '../game/systems/weatherSystem';
 import {
   ActiveCraftTask,
   CraftingRecipe,
@@ -54,6 +58,7 @@ export const CraftingModal: React.FC<Props> = ({
 }) => {
   const [now, setNow] = useState(() => Date.now());
   const [advTab, setAdvTab] = useState<'craft' | 'upgrade'>('craft');
+  const [basicTab, setBasicTab] = useState<'all' | 'cooking'>('all');
 
   useEffect(() => {
     if (!activeCraft) return;
@@ -61,9 +66,15 @@ export const CraftingModal: React.FC<Props> = ({
     return () => clearInterval(t);
   }, [activeCraft]);
 
-  const recipes = getRecipesForStation(station, save.unlockedRecipes);
+  const currentSeason = save.seasonState.season;
+  const seasonCfg = SEASON_CONFIGS[currentSeason];
+  const rawRecipes = getRecipesForStation(station, save.unlockedRecipes);
+  const recipes =
+    station === 'basic_workbench' && basicTab === 'cooking'
+      ? rawRecipes.filter((r) => ITEMS[r.outputItemId]?.category === 'food')
+      : rawRecipes;
   const lockedResearch = getLockedResearchRecipes(save.unlockedRecipes);
-  const maxSlots = 16 + (save.equipment.backpack ? (ITEMS[save.equipment.backpack.itemId]?.stats?.extraSlots ?? 0) : 0);
+  const maxSlots = getTotalSlots(save.equipment);
 
   // Collect all upgradeable / repairable items from equipment & inventory
   const gearTargets: {
@@ -93,12 +104,20 @@ export const CraftingModal: React.FC<Props> = ({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-white/10">
           <div>
-            <h2 className="font-display font-bold text-xl text-white">
-              {STATION_TITLES[station]}
-            </h2>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="font-display font-bold text-xl text-white">
+                {STATION_TITLES[station]}
+              </h2>
+              <span
+                className="text-[11px] font-semibold px-2 py-0.5 rounded border border-white/15 bg-slate-900"
+                style={{ color: seasonCfg.accentHex }}
+              >
+                {seasonCfg.name} · Day {save.seasonState.dayOfSeason}
+              </span>
+            </div>
             <p className="text-xs text-slate-400 mt-0.5">
               {station === 'pocket' && 'Craft basic essentials anywhere. Place a Basic Workbench for full recipes.'}
-              {station === 'basic_workbench' && 'Assemble tools, bows, protective outfits, and camp structures.'}
+              {station === 'basic_workbench' && 'Assemble tools, bows, protective outfits, camp structures, and seasonal dishes.'}
               {station === 'advanced_workbench' && 'Craft high-tier gear or upgrade equipment up to Lv. 5.'}
               {station === 'research_station' && 'Analyze Terra crystals & shards to unlock advanced schematics.'}
               {station === 'repair_station' && 'Restore durability on worn weapons, tools, and armor.'}
@@ -106,6 +125,26 @@ export const CraftingModal: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {station === 'basic_workbench' && (
+              <div className="flex bg-slate-900 p-1 rounded-lg border border-white/10">
+                <button
+                  onClick={() => setBasicTab('all')}
+                  className={`px-3 py-1 rounded text-xs font-medium cursor-pointer ${
+                    basicTab === 'all' ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-300'
+                  }`}
+                >
+                  All Recipes
+                </button>
+                <button
+                  onClick={() => setBasicTab('cooking')}
+                  className={`px-3 py-1 rounded text-xs font-medium cursor-pointer ${
+                    basicTab === 'cooking' ? 'bg-teal-500 text-slate-950 font-semibold' : 'text-slate-300'
+                  }`}
+                >
+                  Kitchen & Seasonal
+                </button>
+              </div>
+            )}
             {station === 'advanced_workbench' && (
               <div className="flex bg-slate-900 p-1 rounded-lg border border-white/10">
                 <button
@@ -139,7 +178,7 @@ export const CraftingModal: React.FC<Props> = ({
         {activeCraft && (
           <div className="px-5 py-2.5 bg-amber-500/15 border-b border-amber-400/25">
             <div className="flex justify-between text-xs text-amber-200 mb-1">
-              <span>Crafting {ITEMS[recipes.find((r) => r.id === activeCraft.recipeId)?.outputItemId ?? '']?.name ?? 'Item'}...</span>
+              <span>Crafting {ITEMS[RECIPES.find((r) => r.id === activeCraft.recipeId)?.outputItemId ?? '']?.name ?? 'Item'}...</span>
               <span className="font-mono-num">
                 {Math.min(
                   100,
@@ -358,7 +397,7 @@ export const CraftingModal: React.FC<Props> = ({
                       }`}
                     >
                       <Hammer className="w-3.5 h-3.5" />
-                      <span>{maxed ? 'Max Level Reached' : 'Upgrade (+22% Stats)'}</span>
+                      <span>{maxed ? 'Max Level Reached' : 'Upgrade (+22% DMG / +20% Dur)'}</span>
                     </button>
                   </div>
                 );
@@ -380,14 +419,21 @@ export const CraftingModal: React.FC<Props> = ({
                   save.unlockedRecipes,
                   maxSlots,
                   station,
+                  currentSeason,
+                );
+                const seasonAllowed = isRecipeAllowedInSeason(rec, currentSeason);
+                const hasSeasonalBonusNow = Boolean(
+                  outDef.seasonalBonus?.seasons.includes(currentSeason),
                 );
                 const rarity = RARITY_META[outDef.rarity];
 
                 return (
                   <div
                     key={rec.id}
-                    className="p-4 rounded-xl bg-slate-900/90 border flex flex-col justify-between gap-3"
-                    style={{ borderColor: rarity.border }}
+                    className={`p-4 rounded-xl bg-slate-900/90 border flex flex-col justify-between gap-3 ${
+                      !seasonAllowed ? 'opacity-75' : ''
+                    }`}
+                    style={{ borderColor: seasonAllowed ? rarity.border : 'rgba(148,163,184,0.2)' }}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-3">
@@ -403,18 +449,42 @@ export const CraftingModal: React.FC<Props> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] flex items-center gap-1.5 mt-0.5">
+                          <div className="text-[11px] flex flex-wrap items-center gap-1.5 mt-0.5">
                             <span style={{ color: rarity.color }}>{rarity.label}</span>
                             <span className="text-slate-500">·</span>
                             <span className="font-mono-num text-slate-400">
                               {rec.craftDurationSec}s
                             </span>
+                            {rec.seasonalTag && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  seasonAllowed
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                                    : 'bg-slate-800 text-amber-300 border-amber-400/30'
+                                }`}
+                              >
+                                {rec.seasonalTag}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
                     </div>
 
                     <p className="text-xs text-slate-400 leading-relaxed">{outDef.description}</p>
+                    {outDef.seasonalBonus && (
+                      <div
+                        className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                          hasSeasonalBonusNow
+                            ? 'bg-teal-950/50 border-teal-400/35 text-teal-200'
+                            : 'bg-slate-950/60 border-white/10 text-slate-400'
+                        }`}
+                      >
+                        {hasSeasonalBonusNow
+                          ? `Active ${outDef.seasonalBonus.label}: Extra survival boost this season!`
+                          : `Bonus Season (${formatSeasonNames(outDef.seasonalBonus.seasons)}): Extra restoration when enjoyed in season.`}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-mono-num">
                       {rec.ingredients.map((ing) => {

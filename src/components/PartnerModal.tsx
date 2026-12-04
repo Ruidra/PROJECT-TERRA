@@ -29,6 +29,7 @@ interface Props {
   onClose: () => void;
   onAction: (kind: PartnerActionKind) => string | void;
   onGiveGift: (slotIdx: number) => string;
+  onOpenFamily?: () => void;
 }
 
 export const PartnerModal: React.FC<Props> = ({
@@ -39,6 +40,7 @@ export const PartnerModal: React.FC<Props> = ({
   onClose,
   onAction,
   onGiveGift,
+  onOpenFamily,
 }) => {
   const partner = save.family.partner;
   const [showGiftPicker, setShowGiftPicker] = useState(false);
@@ -287,6 +289,18 @@ export const PartnerModal: React.FC<Props> = ({
               <Home className="w-4 h-4 shrink-0 text-amber-300" />
               <span>Daily Routine</span>
             </button>
+
+            {onOpenFamily && (
+              <button
+                onClick={onOpenFamily}
+                className="col-span-2 sm:col-span-3 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer"
+              >
+                <Heart className="w-4 h-4 shrink-0 text-rose-400" />
+                <span>
+                  Family & Kids ({save.family.children.length} {save.family.children.length === 1 ? 'Child' : 'Children'} · Welcome / Raise Family)
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Shared Memories */}

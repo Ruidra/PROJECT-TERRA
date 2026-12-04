@@ -316,11 +316,12 @@ export const SeasonWeatherModal: React.FC<Props> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {CROP_LIST.map((crop) => {
                     const seedOwned = getOwnedCount(crop.seedItemId);
                     const harvestOwned = getOwnedCount(crop.harvestItemId);
                     const isPreferredNow = crop.preferredSeasons.includes(seasonState.season);
+                    const isAllSeason = crop.preferredSeasons.length >= 4;
                     return (
                       <div
                         key={crop.id}
@@ -334,12 +335,12 @@ export const SeasonWeatherModal: React.FC<Props> = ({
                             </div>
                             {isPreferredNow && (
                               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                                In Season
+                                {isAllSeason ? 'All Seasons' : 'In Season'}
                               </span>
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400 mt-1">
-                            Best: {crop.preferredSeasons.map((s) => SEASON_CONFIGS[s].name).join(', ')}
+                            Best: {isAllSeason ? 'Year-Round (Great in Greenhouse)' : crop.preferredSeasons.map((s) => SEASON_CONFIGS[s].name).join(', ')}
                           </div>
                           <div className="text-[11px] text-slate-300 font-mono-num mt-1 flex justify-between">
                             <span>Seeds: {seedOwned}</span>
@@ -401,7 +402,7 @@ export const SeasonWeatherModal: React.FC<Props> = ({
                             {plot.protectedByGreenhouse && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-teal-500/20 text-teal-300">
                                 <ShieldCheck className="w-3 h-3" />
-                                Greenhouse
+                                Greenhouse · +25% All-Season
                               </span>
                             )}
                           </div>

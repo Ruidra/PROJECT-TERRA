@@ -113,6 +113,25 @@ export const PauseModal: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center justify-between text-xs py-1">
+            <span className="text-slate-300">HDR Bloom &amp; Atmospheric Glow (High / Ultra)</span>
+            <button
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  bloomEnabled: !(settings.bloomEnabled ?? true),
+                })
+              }
+              className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer ${
+                settings.bloomEnabled ?? true
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {settings.bloomEnabled ?? true ? 'Enabled' : 'Off'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between text-xs py-1">
             <span className="text-slate-300">Survival Mechanics (Hunger, Thirst, Temp, Rest)</span>
             <button
               onClick={() =>

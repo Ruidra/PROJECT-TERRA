@@ -39,10 +39,34 @@ function fbm(x: number, z: number): number {
   return v;
 }
 
+export const RIVER_WAYPOINTS: [number, number][] = [
+  [42, 46],
+  [38, 66],
+  [28, 86],
+  [14, 108],
+  [-4, 130],
+];
+
+export function distanceToRiverCenter(x: number, z: number): number {
+  let minD = Infinity;
+  for (let i = 0; i < RIVER_WAYPOINTS.length - 1; i++) {
+    const [ax, az] = RIVER_WAYPOINTS[i];
+    const [bx, bz] = RIVER_WAYPOINTS[i + 1];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const lenSq = dx * dx + dz * dz;
+    const t = lenSq > 1e-6 ? THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / lenSq, 0, 1) : 0;
+    const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
 /**
- * Sculpted Green Valley heightmap covering all 5 regions:
+ * Sculpted Green Valley heightmap covering all 5 regions + Emerald River:
  * - Green Forest (center/west rolling terrain)
  * - Crystal Lake (east basin at (42, 24) with central crystal island)
+ * - Emerald River flowing southward from Crystal Lake to the valley delta
  * - Misty Mountains (north highlands around (-18, -72) with plateau & peaks)
  * - Abandoned Research Station (flat northeast terrace around (56, -54))
  * - Ancient Ruins (southwest plateau around (-58, 56))
@@ -92,6 +116,15 @@ export function groundHeightAt(x: number, z: number): number {
       const isl = Math.max(0, 1 - dLake / 9.5);
       h += 6.2 * Math.pow(isl, 1.6);
     }
+  }
+
+  // Emerald River channel flowing south out of Crystal Lake
+  const dRiver = distanceToRiverCenter(x, z);
+  if (dRiver < 9.6) {
+    const innerNorm = Math.min(1, dRiver / 6.2);
+    const channelTarget = WATER_LEVEL - 2.1 * Math.cos(innerNorm * Math.PI * 0.5);
+    const blendOut = THREE.MathUtils.smoothstep(dRiver, 4.2, 9.6);
+    h = THREE.MathUtils.lerp(Math.min(h, channelTarget), h, blendOut);
   }
 
   // Waterfall cliff ridge feeding Crystal Lake on north side (42, -14)
@@ -162,6 +195,28 @@ export function walkableSurfaceHeightAt(x: number, z: number): number {
     return Math.max(g, BRIDGE_DECK_Y);
   }
   return g;
+}
+
+export function isWaterAt(
+  x: number,
+  z: number,
+): { inWater: boolean; depth: number; kind: 'lake' | 'river' | 'none' } {
+  const g = groundHeightAt(x, z);
+  const wY = walkableSurfaceHeightAt(x, z);
+  if (wY > g + 0.2 && wY > WATER_LEVEL + 0.15) {
+    return { inWater: false, depth: 0, kind: 'none' };
+  }
+  const dLake = Math.hypot(x - 42, z - 24);
+  const dRiver = distanceToRiverCenter(x, z);
+  const depth = Math.max(0, WATER_LEVEL - g);
+  if (depth > 0.06 && (dLake < 35 || dRiver < 9.4)) {
+    return {
+      inWater: true,
+      depth,
+      kind: dLake < 33 ? 'lake' : 'river',
+    };
+  }
+  return { inWater: false, depth: 0, kind: 'none' };
 }
 
 function distToSegment2D(
@@ -293,6 +348,7 @@ export interface WorldBuildResult {
   terrainMesh: THREE.Mesh;
   terrainMat: THREE.MeshStandardMaterial;
   waterMesh: THREE.Mesh;
+  riverMesh: THREE.Mesh;
   waterMat: THREE.MeshStandardMaterial;
   waterBumpTex: THREE.CanvasTexture;
   waterfallMesh: THREE.Mesh;
@@ -501,9 +557,13 @@ export function buildTerraWorld(
   scene.add(terrainMesh);
 
   // 2. Crystal Lake water surface + Waterfall
-  const waterGeo = new THREE.PlaneGeometry(82, 82, 32, 32);
+  const waterGeo = new THREE.PlaneGeometry(82, 82, 48, 48);
   waterGeo.rotateX(-Math.PI / 2);
   const waterBumpTex = createWaterRippleTexture();
+  const waterUniforms = {
+    uTime: { value: 0 },
+    uWind: { value: 0.2 },
+  };
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x0ea5e9,
     emissive: 0x0369a1,
@@ -515,11 +575,94 @@ export function buildTerraWorld(
     transparent: true,
     opacity: 0.82,
   });
+  waterMat.userData.waterUniforms = waterUniforms;
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterUniforms.uTime;
+    shader.uniforms.uWind = waterUniforms.uWind;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform float uWind;
+        varying vec3 vWaterWorldPos;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float wAmp = 0.65 + uWind * 1.15;
+        vec4 wPre = modelMatrix * vec4(transformed, 1.0);
+        transformed.y += (sin(wPre.x * 0.42 + uTime * 1.85) * 0.05 + cos(wPre.z * 0.52 - uTime * 1.55) * 0.04) * wAmp;
+        vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        varying vec3 vWaterWorldPos;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `float lakeDist = length(vWaterWorldPos.xz - vec2(42.0, 24.0));
+        float waveRipple = 0.5 + 0.5 * sin(lakeDist * 3.4 - uTime * 3.0 + sin(vWaterWorldPos.x * 0.6) * 1.4);
+        float outerFoam = smoothstep(28.2, 32.5, lakeDist) * (1.0 - smoothstep(32.8, 34.8, lakeDist));
+        float islandFoam = smoothstep(5.8, 7.6, lakeDist) * (1.0 - smoothstep(7.8, 9.8, lakeDist));
+        float foam = clamp((outerFoam + islandFoam) * (0.45 + waveRipple * 0.65), 0.0, 1.0);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.88, 0.96, 1.0), foam * 0.52);
+        #include <dithering_fragment>`,
+      );
+  };
+  waterMat.customProgramCacheKey = () => 'terra-lake-water-v1';
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.set(42, WATER_LEVEL, 24);
   waterMesh.receiveShadow = true;
   scene.add(waterMesh);
   disposables.push(waterGeo, waterMat, waterBumpTex);
+
+  // 2b. Emerald River water ribbon mesh flowing south from Crystal Lake
+  const riverCurve = new THREE.CatmullRomCurve3(
+    RIVER_WAYPOINTS.map(([rx, rz]) => new THREE.Vector3(rx, WATER_LEVEL - 0.02, rz)),
+  );
+  const riverSteps = 44;
+  const riverHalfW = 7.6;
+  const riverPositions: number[] = [];
+  const riverUvs: number[] = [];
+  const riverIndices: number[] = [];
+  for (let i = 0; i <= riverSteps; i++) {
+    const t = i / riverSteps;
+    const pt = riverCurve.getPointAt(t);
+    const tan = riverCurve.getTangentAt(t);
+    const nx = -tan.z;
+    const nz = tan.x;
+    const nLen = Math.hypot(nx, nz) || 1;
+    const sx = (nx / nLen) * riverHalfW;
+    const sz = (nz / nLen) * riverHalfW;
+    riverPositions.push(
+      pt.x - sx, pt.y, pt.z - sz,
+      pt.x, pt.y, pt.z,
+      pt.x + sx, pt.y, pt.z + sz,
+    );
+    riverUvs.push(0, t * 8, 0.5, t * 8, 1, t * 8);
+    if (i < riverSteps) {
+      const base = i * 3;
+      riverIndices.push(
+        base, base + 1, base + 3,
+        base + 1, base + 4, base + 3,
+        base + 1, base + 2, base + 4,
+        base + 2, base + 5, base + 4,
+      );
+    }
+  }
+  const riverGeo = new THREE.BufferGeometry();
+  riverGeo.setAttribute('position', new THREE.Float32BufferAttribute(riverPositions, 3));
+  riverGeo.setAttribute('uv', new THREE.Float32BufferAttribute(riverUvs, 2));
+  riverGeo.setIndex(riverIndices);
+  riverGeo.computeVertexNormals();
+  const riverMesh = new THREE.Mesh(riverGeo, waterMat);
+  riverMesh.receiveShadow = true;
+  scene.add(riverMesh);
+  disposables.push(riverGeo);
 
   // Waterfall on northern Crystal Lake ridge (42, y, -4)
   const wfGeo = new THREE.CylinderGeometry(2.6, 3.6, 11.5, 10, 6, true);
@@ -537,10 +680,41 @@ export function buildTerraWorld(
   scene.add(waterfallMesh);
   disposables.push(wfGeo, wfMat);
 
-  // 3. Instanced Grass Tufts
+  // 3. Instanced Grass Tufts with GPU Wind Sway
   const grassBladeGeo = new THREE.ConeGeometry(0.11, 0.55, 4);
   grassBladeGeo.translate(0, 0.275, 0);
+  const grassUniforms = {
+    uTime: { value: 0 },
+    uWind: { value: 0.2 },
+  };
   const grassMat = new THREE.MeshStandardMaterial({ color: 0x4d8b4f, roughness: 0.9 });
+  grassMat.userData.grassUniforms = grassUniforms;
+  grassMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = grassUniforms.uTime;
+    shader.uniforms.uWind = grassUniforms.uWind;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform float uWind;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float bladeTip = clamp(position.y / 0.55, 0.0, 1.0);
+        #ifdef USE_INSTANCING
+          vec2 grassXZ = instanceMatrix[3].xz;
+        #else
+          vec2 grassXZ = vec2(0.0);
+        #endif
+        float gust = sin(uTime * (2.1 + uWind * 2.4) + grassXZ.x * 0.23 + grassXZ.y * 0.19);
+        float amp = (0.045 + uWind * 0.13) * bladeTip * bladeTip;
+        transformed.x += gust * amp;
+        transformed.z += cos(uTime * 1.7 + grassXZ.y * 0.25) * amp * 0.55;`,
+      );
+  };
+  grassMat.customProgramCacheKey = () => 'terra-wind-grass-v1';
   const grassInstanced = new THREE.InstancedMesh(grassBladeGeo, grassMat, grassCount);
   const dummy = new THREE.Object3D();
   const gColor = new THREE.Color();
@@ -1132,10 +1306,99 @@ export function buildTerraWorld(
     scene.add(villageGroup);
   }
 
+  // 7. World Surface Details: Lake Shoreline Reeds, Scattered Pebbles & Trail Lantern Signposts
+  {
+    const reedGeo = new THREE.CylinderGeometry(0.025, 0.045, 1.25, 5);
+    reedGeo.translate(0, 0.62, 0);
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x4b7f52, roughness: 0.84 });
+    const reedCount = 110;
+    const reedInst = new THREE.InstancedMesh(reedGeo, reedMat, reedCount);
+    let rIdx = 0;
+    for (let i = 0; i < 220 && rIdx < reedCount; i++) {
+      const ang = (i / 220) * Math.PI * 2 + hash2(i, 4.1) * 0.12;
+      const rad = 26 + hash2(5.2, i) * 6.5;
+      const rx = 42 + Math.cos(ang) * rad;
+      const rz = 24 + Math.sin(ang) * rad;
+      const ry = groundHeightAt(rx, rz);
+      if (ry < WATER_LEVEL - 0.35 || ry > WATER_LEVEL + 0.65) continue;
+      if (Math.abs(rz - 24) < 2.2 && rx < 36) continue; // Keep footbridge entrance clear
+      dummy.position.set(rx, ry, rz);
+      dummy.rotation.set((hash2(rx, rz) - 0.5) * 0.25, ang, (hash2(rz, rx) - 0.5) * 0.25);
+      dummy.scale.set(1, 0.75 + hash2(i, 9.3) * 0.6, 1);
+      dummy.updateMatrix();
+      reedInst.setMatrixAt(rIdx++, dummy.matrix);
+    }
+    reedInst.count = rIdx;
+    reedInst.instanceMatrix.needsUpdate = true;
+    reedInst.computeBoundingSphere();
+    scene.add(reedInst);
+    disposables.push(reedGeo, reedMat);
+
+    // Scattered Trail & Forest Pebbles
+    const pebbleGeo = new THREE.DodecahedronGeometry(0.24, 0);
+    pebbleGeo.scale(1.3, 0.55, 1.0);
+    const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9 });
+    const pebbleCount = 95;
+    const pebbleInst = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
+    let pIdx = 0;
+    for (let i = 0; i < 200 && pIdx < pebbleCount; i++) {
+      const px = (hash2(i * 4.7, 2.3) - 0.5) * 190;
+      const pz = (hash2(7.1, i * 3.9) - 0.5) * 190;
+      const py = groundHeightAt(px, pz);
+      if (py < WATER_LEVEL + 0.45) continue;
+      if (px >= -4.5 && px <= 7.8 && pz >= 2.5 && pz <= 13.5) continue;
+      dummy.position.set(px, py + 0.04, pz);
+      dummy.rotation.set(0, hash2(px, pz) * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.55 + hash2(pz, px) * 0.95);
+      dummy.updateMatrix();
+      pebbleInst.setMatrixAt(pIdx++, dummy.matrix);
+    }
+    pebbleInst.count = pIdx;
+    pebbleInst.instanceMatrix.needsUpdate = true;
+    pebbleInst.computeBoundingSphere();
+    scene.add(pebbleInst);
+    disposables.push(pebbleGeo, pebbleMat);
+
+    // Valley Trail Lantern Signposts
+    const signPostWoodMat = new THREE.MeshStandardMaterial({ color: 0x5d3d24, roughness: 0.86 });
+    const signLanternMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.95,
+    });
+    const postGeo = new THREE.CylinderGeometry(0.07, 0.09, 2.2, 7);
+    const armGeo = new THREE.BoxGeometry(0.75, 0.14, 0.08);
+    const lanternGeo = new THREE.BoxGeometry(0.2, 0.24, 0.2);
+    disposables.push(signPostWoodMat, signLanternMat, postGeo, armGeo, lanternGeo);
+
+    const signSpots: [number, number, number][] = [
+      [-2.8, 16.4, 0.3], // Homestead to Camp junction
+      [8.2, 4.6, -0.5], // Homestead to Village junction
+      [18.8, 19.6, 0.0], // Trail to Crystal Lake bridge
+      [7.8, 21.8, 1.4], // Farmyard entrance path
+    ];
+    for (const [sx, sz, sRot] of signSpots) {
+      const sy = groundHeightAt(sx, sz);
+      const sg = new THREE.Group();
+      sg.position.set(sx, sy, sz);
+      sg.rotation.y = sRot;
+      const sp = new THREE.Mesh(postGeo, signPostWoodMat);
+      sp.position.y = 1.1;
+      sp.castShadow = true;
+      const sa = new THREE.Mesh(armGeo, signPostWoodMat);
+      sa.position.set(0.32, 1.88, 0);
+      const sl = new THREE.Mesh(lanternGeo, signLanternMat);
+      sl.position.set(0.62, 1.68, 0);
+      sg.add(sp, sa, sl);
+      scene.add(sg);
+    }
+  }
+
   return {
     terrainMesh,
     terrainMat,
     waterMesh,
+    riverMesh,
     waterMat,
     waterBumpTex,
     waterfallMesh,
@@ -1238,7 +1501,7 @@ export function applySeasonAndWeatherToWorld(
   world.flowerInstanced.scale.set(1, nextFlowerY, 1);
   world.flowerInstanced.visible = nextFlowerY > 0.04;
 
-  // Water tint, animated ripple offset & wave roughness
+  // Water tint, animated ripple offset, GLSL wave & foam + wave roughness
   _seasonTmpWater.setHex(cfg.waterTintHex);
   world.waterMat.color.lerp(_seasonTmpWater, lerpAlpha);
   world.waterMat.roughness = THREE.MathUtils.damp(
@@ -1249,6 +1512,22 @@ export function applySeasonAndWeatherToWorld(
   );
   world.waterBumpTex.offset.x = (elapsed * (0.025 + windStrength * 0.04)) % 1;
   world.waterBumpTex.offset.y = (elapsed * 0.018) % 1;
+
+  const waterUniforms = world.waterMat.userData.waterUniforms as
+    | { uTime: { value: number }; uWind: { value: number } }
+    | undefined;
+  if (waterUniforms) {
+    waterUniforms.uTime.value = elapsed;
+    waterUniforms.uWind.value = windStrength;
+  }
+
+  const grassUniforms = world.grassMat.userData.grassUniforms as
+    | { uTime: { value: number }; uWind: { value: number } }
+    | undefined;
+  if (grassUniforms) {
+    grassUniforms.uTime.value = elapsed;
+    grassUniforms.uWind.value = windStrength;
+  }
 
   // Wind sway across standing trees (zero allocation)
   const swayAmp = 0.008 + windStrength * 0.036;

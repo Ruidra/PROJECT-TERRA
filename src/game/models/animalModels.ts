@@ -182,6 +182,98 @@ export function createPetModel(
       body.add(p);
       limbs.push(p);
     }
+  } else if (species === 'fox') {
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.56), mainMat);
+    torso.position.y = 0.32;
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.18), accentMat);
+    chest.position.set(0, 0.31, 0.22);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 6, 12), collarMat);
+    collar.rotation.x = Math.PI / 2.2;
+    collar.position.set(0, 0.42, 0.25);
+    body.add(torso, chest, collar);
+
+    baseHeadY = 0.49;
+    headGroup.position.set(0, baseHeadY, 0.32);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.22), mainMat);
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.18, 6), mainMat);
+    snout.rotation.x = Math.PI / 2;
+    snout.position.set(0, -0.02, 0.16);
+    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 4), noseMat);
+    earL.position.set(-0.075, 0.13, -0.02);
+    const earR = earL.clone();
+    earR.position.x = 0.075;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), eyeMat);
+    eyeL.position.set(-0.07, 0.03, 0.1);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.07;
+    headGroup.add(skull, snout, earL, earR, eyeL, eyeR);
+    body.add(headGroup);
+
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.36, -0.28);
+    const tailBody = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.38, 7), mainMat);
+    tailBody.rotation.x = -Math.PI / 2 + 0.22;
+    tailBody.position.set(0, 0.04, -0.18);
+    const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 7, 7), accentMat);
+    tailTip.position.set(0, 0.08, -0.35);
+    tailPivot.add(tailBody, tailTip);
+    body.add(tailPivot);
+    tail = tailPivot;
+
+    for (const [lx, lz] of [
+      [-0.085, 0.2],
+      [0.085, 0.2],
+      [-0.085, -0.2],
+      [0.085, -0.2],
+    ]) {
+      const p = new THREE.Group();
+      p.position.set(lx, 0.21, lz);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.028, 0.21, 6), noseMat);
+      m.position.y = -0.105;
+      p.add(m);
+      body.add(p);
+      limbs.push(p);
+    }
+  } else if (species === 'turtle') {
+    const shell = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 1), mainMat);
+    shell.scale.set(1.05, 0.65, 1.25);
+    shell.position.y = 0.18;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.038, 6, 12), accentMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.scale.set(1.05, 1.22, 1);
+    rim.position.y = 0.13;
+    body.add(shell, rim);
+
+    baseHeadY = 0.16;
+    headGroup.position.set(0, baseHeadY, 0.32);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), accentMat);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), eyeMat);
+    eyeL.position.set(-0.045, 0.025, 0.07);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.045;
+    headGroup.add(skull, eyeL, eyeR);
+    body.add(headGroup);
+
+    const tMesh = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.1, 5), accentMat);
+    tMesh.rotation.x = -Math.PI / 2;
+    tMesh.position.set(0, 0.12, -0.32);
+    body.add(tMesh);
+    tail = tMesh;
+
+    for (const [lx, lz] of [
+      [-0.14, 0.14],
+      [0.14, 0.14],
+      [-0.14, -0.14],
+      [0.14, -0.14],
+    ]) {
+      const p = new THREE.Group();
+      p.position.set(lx, 0.11, lz);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.045, 0.11, 6), accentMat);
+      leg.position.y = -0.055;
+      p.add(leg);
+      body.add(p);
+      limbs.push(p);
+    }
   } else {
     // Parrot or Songbird
     const isParrot = species === 'parrot';
@@ -520,6 +612,98 @@ export function createFarmAnimalModel(
       body.add(p);
       limbs.push(p);
     }
+  } else if (species === 'alpaca') {
+    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.44, 12, 10), mainMat);
+    torso.scale.set(0.9, 0.85, 1.38);
+    torso.position.y = 0.78;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.72, 8), mainMat);
+    neck.position.set(0, 1.24, 0.44);
+    neck.rotation.x = 0.12;
+    body.add(torso, neck);
+
+    baseHeadY = 1.62;
+    headGroup.position.set(0, baseHeadY, 0.5);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), accentMat);
+    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 0.18), accentMat);
+    muzzle.position.set(0, -0.04, 0.16);
+    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.18, 5), mainMat);
+    earL.position.set(-0.09, 0.2, -0.02);
+    const earR = earL.clone();
+    earR.position.x = 0.09;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), eyeMat);
+    eyeL.position.set(-0.09, 0.04, 0.15);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.09;
+    headGroup.add(skull, muzzle, earL, earR, eyeL, eyeR);
+    body.add(headGroup);
+
+    const tMesh = new THREE.Mesh(new THREE.SphereGeometry(0.09, 7, 7), mainMat);
+    tMesh.position.set(0, 0.86, -0.58);
+    body.add(tMesh);
+    tail = tMesh;
+
+    for (const [lx, lz] of [
+      [-0.17, 0.34],
+      [0.17, 0.34],
+      [-0.17, -0.34],
+      [0.17, -0.34],
+    ]) {
+      const p = new THREE.Group();
+      p.position.set(lx, 0.52, lz);
+      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.052, 0.52, 7), mainMat);
+      l.position.y = -0.26;
+      p.add(l);
+      body.add(p);
+      limbs.push(p);
+    }
+  } else if (species === 'goose') {
+    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), mainMat);
+    torso.scale.set(0.88, 0.85, 1.38);
+    torso.position.y = 0.36;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.38, 7), mainMat);
+    neck.position.set(0, 0.58, 0.24);
+    neck.rotation.x = 0.22;
+    body.add(torso, neck);
+
+    baseHeadY = 0.78;
+    headGroup.position.set(0, baseHeadY, 0.3);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.095, 9, 8), mainMat);
+    const bill = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.038, 0.14), beakMat);
+    bill.position.set(0, -0.02, 0.11);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), eyeMat);
+    eyeL.position.set(-0.05, 0.03, 0.06);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.05;
+    headGroup.add(skull, bill, eyeL, eyeR);
+    body.add(headGroup);
+
+    const wingL = new THREE.Group();
+    wingL.position.set(-0.2, 0.38, 0);
+    const wLM = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.18, 0.32), accentMat);
+    wLM.position.x = -0.02;
+    wingL.add(wLM);
+    const wingR = new THREE.Group();
+    wingR.position.set(0.2, 0.38, 0);
+    const wRM = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.18, 0.32), accentMat);
+    wRM.position.x = 0.02;
+    wingR.add(wRM);
+    wings.push(wingL, wingR);
+
+    const tailMesh = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 5), accentMat);
+    tailMesh.position.set(0, 0.42, -0.34);
+    tailMesh.rotation.x = -0.55;
+    tail = tailMesh;
+
+    for (const lx of [-0.085, 0.085]) {
+      const p = new THREE.Group();
+      p.position.set(lx, 0.18, 0);
+      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 5), beakMat);
+      l.position.y = -0.09;
+      p.add(l);
+      body.add(p);
+      limbs.push(p);
+    }
+    body.add(wingL, wingR, tailMesh);
   } else {
     // Horse
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 1.72), mainMat);
@@ -631,7 +815,12 @@ export function animateAnimalRig(
   speed: number,
   elapsed: number,
 ): void {
-  const isBird = species === 'parrot' || species === 'songbird' || species === 'chicken' || species === 'duck';
+  const isBird =
+    species === 'parrot' ||
+    species === 'songbird' ||
+    species === 'chicken' ||
+    species === 'duck' ||
+    species === 'goose';
 
   if (rig.readyMarker && rig.readyMarker.visible) {
     rig.readyMarker.rotation.y = elapsed * 2.4;

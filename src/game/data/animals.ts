@@ -76,6 +76,31 @@ export const PET_CATALOG: Record<PetSpeciesId, PetCatalogEntry> = {
     ],
     personalities: ['Cheerful Singer', 'Gentle Flutterer', 'Morning Herald'],
   },
+  fox: {
+    species: 'fox',
+    label: 'Tame Fox',
+    adoptCost: 65,
+    description: 'Clever velvet-tailed woodland fox who trots eagerly behind you and scouts forest clearings.',
+    favoriteFoodIds: ['berries', 'raw_fish', 'animal_treat'],
+    breeds: [
+      { name: 'Amber Woodland', colorHex: '#D96B27', accentHex: '#F8FAFC' },
+      { name: 'Silver Frost', colorHex: '#94A3B8', accentHex: '#E2E8F0' },
+      { name: 'Arctic Pearl', colorHex: '#F1F5F9', accentHex: '#CBD5E1' },
+    ],
+    personalities: ['Clever & Nimble', 'Playful Pouncer', 'Curious Scout'],
+  },
+  turtle: {
+    species: 'turtle',
+    label: 'Pond Tortoise',
+    adoptCost: 38,
+    description: 'Calm patterned tortoise who sunbathes by the porch and loves crisp leafy greens.',
+    favoriteFoodIds: ['leaves', 'spring_turnip', 'berries'],
+    breeds: [
+      { name: 'Mossback Pond', colorHex: '#3F6212', accentHex: '#A3E635' },
+      { name: 'Sunburst Shell', colorHex: '#92400E', accentHex: '#FBBF24' },
+    ],
+    personalities: ['Wise & Steady', 'Sunbeam Lounger', 'Gentle Listener'],
+  },
 };
 
 export interface FarmAnimalCatalogEntry {
@@ -199,6 +224,37 @@ export const FARM_ANIMAL_CATALOG: Record<FarmAnimalSpeciesId, FarmAnimalCatalogE
       { name: 'Palomino Gold', colorHex: '#D99B43', accentHex: '#FEF3C7' },
     ],
   },
+  alpaca: {
+    species: 'alpaca',
+    label: 'Alpaca',
+    buyPrice: 115,
+    sellPrice: 86,
+    productItemId: 'soft_wool',
+    productLabel: 'Fine Fleece Wool',
+    productIntervalHours: 14,
+    matureAgeDays: 4,
+    shelterType: 'barn',
+    variants: [
+      { name: 'Cloud Cream', colorHex: '#F5EFE6', accentHex: '#D6B89C' },
+      { name: 'Cinnamon Suri', colorHex: '#B47449', accentHex: '#FEF3C7' },
+      { name: 'Midnight Fleece', colorHex: '#334155', accentHex: '#94A3B8' },
+    ],
+  },
+  goose: {
+    species: 'goose',
+    label: 'Goose',
+    buyPrice: 44,
+    sellPrice: 32,
+    productItemId: 'fresh_egg',
+    productLabel: 'Large Goose Eggs',
+    productIntervalHours: 11,
+    matureAgeDays: 2,
+    shelterType: 'coop',
+    variants: [
+      { name: 'Embden Snow', colorHex: '#F8FAFC', accentHex: '#F97316' },
+      { name: 'Toulouse Slate', colorHex: '#64748B', accentHex: '#F59E0B' },
+    ],
+  },
 };
 
 export interface AnimalShopEntry {
@@ -225,4 +281,7 @@ export const ANIMAL_PRODUCT_SELL_VALUES: Record<string, number> = {
   truffle_mushroom: 32,
   hearty_omelet: 30,
   warm_cheese_bread: 36,
+  raw_fish: 16,
+  grilled_fish: 28,
+  shark_fin: 65,
 };

@@ -68,13 +68,23 @@ interface Props {
   onSellAllProduce: () => void;
 }
 
-const PET_SPECIES_ORDER: PetSpeciesId[] = ['dog', 'cat', 'rabbit', 'parrot', 'songbird'];
+const PET_SPECIES_ORDER: PetSpeciesId[] = [
+  'dog',
+  'cat',
+  'rabbit',
+  'parrot',
+  'songbird',
+  'fox',
+  'turtle',
+];
 const FARM_SPECIES_ORDER: FarmAnimalSpeciesId[] = [
   'chicken',
   'duck',
+  'goose',
   'cow',
   'goat',
   'sheep',
+  'alpaca',
   'pig',
   'horse',
 ];
@@ -443,9 +453,9 @@ export const AnimalFarmModal: React.FC<Props> = ({
               {/* Adopt Pets */}
               <div className="lg:col-span-7 bg-slate-900/75 border border-white/12 rounded-2xl p-4 space-y-4">
                 <h3 className="font-display font-bold text-base text-white">
-                  Green Valley Adoption Shelter (5 Species)
+                  Green Valley Adoption Shelter ({PET_SPECIES_ORDER.length} Species)
                 </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {PET_SPECIES_ORDER.map((sp) => {
                     const entry = PET_CATALOG[sp];
                     return (
@@ -756,9 +766,9 @@ export const AnimalFarmModal: React.FC<Props> = ({
               {/* Buy Livestock Market */}
               <div className="bg-slate-900/75 border border-white/12 rounded-2xl p-4 space-y-3">
                 <h3 className="font-display font-bold text-base text-white">
-                  Green Valley Livestock Market (7 Farm Species)
+                  Green Valley Livestock Market ({FARM_SPECIES_ORDER.length} Farm Species)
                 </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   {FARM_SPECIES_ORDER.map((sp) => {
                     const entry = FARM_ANIMAL_CATALOG[sp];
                     return (

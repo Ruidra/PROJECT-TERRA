@@ -5,6 +5,7 @@ import {
   CloudSun,
   Compass,
   Hammer,
+  Heart,
   Map as MapIcon,
   Pause,
   PawPrint,
@@ -46,6 +47,7 @@ interface Props {
       | 'weapons'
       | 'character'
       | 'relationships'
+      | 'family'
       | 'animals'
       | 'weather'
       | 'pause',
@@ -59,6 +61,7 @@ interface Props {
   onCancelBuild: () => void;
   onDismantleBuild: () => void;
   onRequestPointerLock: () => void;
+  onUseActiveHotbarItem?: () => void;
 }
 
 export const GameHUD: React.FC<Props> = ({
@@ -78,6 +81,7 @@ export const GameHUD: React.FC<Props> = ({
   onCancelBuild,
   onDismantleBuild,
   onRequestPointerLock,
+  onUseActiveHotbarItem,
 }) => {
   const joyRef = useRef<HTMLDivElement>(null);
   const sprintRef = useRef(false);
@@ -118,8 +122,41 @@ export const GameHUD: React.FC<Props> = ({
   const seasonCfg = SEASON_CONFIGS[hud.season];
   const weatherLabel = WEATHER_META[hud.effectiveWeather]?.label ?? hud.effectiveWeather;
 
+  const showRainOverlay =
+    !hud.playerInsideHouse && hud.rainIntensity > 0.18 && hud.effectiveWeather !== 'snow';
+  const showFogOverlay = !hud.playerInsideHouse && hud.effectiveWeather === 'fog';
+  const showFrostOverlay = !hud.playerInsideHouse && hud.ambientTempC <= 1;
+
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
+      {showRainOverlay && (
+        <div
+          className="fixed inset-0 pointer-events-none z-0"
+          style={{
+            background:
+              'radial-gradient(circle at center, rgba(15,23,42,0) 48%, rgba(15,23,42,0.42) 100%), repeating-linear-gradient(106deg, rgba(186,230,253,0.06) 0px, rgba(186,230,253,0.06) 1px, transparent 1px, transparent 16px)',
+            opacity: Math.min(0.85, hud.rainIntensity * 0.9),
+          }}
+        />
+      )}
+      {showFogOverlay && (
+        <div
+          className="fixed inset-0 pointer-events-none z-0"
+          style={{
+            background:
+              'radial-gradient(circle at center, rgba(203,213,225,0.05) 30%, rgba(148,163,184,0.34) 100%)',
+          }}
+        />
+      )}
+      {showFrostOverlay && (
+        <div
+          className="fixed inset-0 pointer-events-none z-0"
+          style={{
+            background:
+              'radial-gradient(circle at center, rgba(186,230,253,0) 58%, rgba(186,230,253,0.22) 100%)',
+          }}
+        />
+      )}
       {hud.lightningFlash > 0.02 && (
         <div
           className="fixed inset-0 pointer-events-none bg-sky-100 z-0"
@@ -193,8 +230,35 @@ export const GameHUD: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* TOP-CENTER: Notification Toasts */}
+        {/* TOP-CENTER: Cardinal Compass, Fire Hazard Banner & Notification Toasts */}
         <div className="hidden md:flex flex-col items-center gap-2 max-w-sm">
+          {hud.onFire && (
+            <div className="bg-rose-950/95 border border-orange-400 rounded-xl px-4 py-2 text-center shadow-xl">
+              <div className="text-xs font-bold tracking-wide text-orange-300">
+                ON FIRE ({hud.burnSeconds}s) — JUMP INTO RIVER OR LAKE WATER!
+              </div>
+              <div className="text-[11px] text-rose-200 mt-0.5">
+                Or drink a Water Flask from Backpack to douse flames
+              </div>
+            </div>
+          )}
+          {(() => {
+            const cardinals = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+            const deg = (((-hud.camYaw * 180) / Math.PI) % 360 + 360) % 360;
+            const idx = Math.round(deg / 45) % 8;
+            const left = cardinals[(idx + 7) % 8];
+            const center = cardinals[idx];
+            const right = cardinals[(idx + 1) % 8];
+            return (
+              <div className="bg-[#0E1318]/90 border border-white/12 rounded-lg px-3.5 py-1 flex items-center gap-3 text-[11px] font-mono-num shadow-md">
+                <span className="text-slate-500 w-5 text-center">{left}</span>
+                <span className="text-amber-400 font-bold tracking-wider">
+                  {center} {Math.round(deg).toString().padStart(3, '0')}°
+                </span>
+                <span className="text-slate-500 w-5 text-center">{right}</span>
+              </div>
+            );
+          })()}
           {toasts.slice(-3).map((t) => (
             <div
               key={t.id}
@@ -224,7 +288,13 @@ export const GameHUD: React.FC<Props> = ({
             <div className="flex items-center justify-end gap-2 text-xs font-semibold text-slate-100">
               <Compass className="w-3.5 h-3.5 text-teal-400 shrink-0" />
               <span>
-                {hud.playerInsideHouse ? `${save.home.name} (Indoors)` : hud.regionName}
+                {hud.playerInsideHouse
+                  ? `${save.home.name} (Indoors)`
+                  : hud.inGreenhouse
+                    ? 'Crystal Greenhouse (Indoors)'
+                    : hud.inWater
+                      ? `${hud.regionName} (In Water)`
+                      : hud.regionName}
               </span>
             </div>
             <div className="text-[11px] text-slate-300 font-mono-num mt-0.5 flex items-center justify-end gap-1.5">
@@ -255,6 +325,7 @@ export const GameHUD: React.FC<Props> = ({
             <HudBtn icon={<CloudSun className="w-4 h-4 text-sky-300" />} label="Seasons" k="V" onClick={() => onOpenModal('weather')} />
             <HudBtn icon={<User className="w-4 h-4" />} label="Profile" k="P" onClick={() => onOpenModal('character')} />
             <HudBtn icon={<Users className="w-4 h-4" />} label="Social" k="L" onClick={() => onOpenModal('relationships')} />
+            <HudBtn icon={<Heart className="w-4 h-4 text-rose-400" />} label="Family" k="H" onClick={() => onOpenModal('family')} />
             <HudBtn icon={<PawPrint className="w-4 h-4 text-amber-300" />} label="Animals" k="N" onClick={() => onOpenModal('animals')} />
             <HudBtn icon={<Backpack className="w-4 h-4" />} label="Inv" k="I" onClick={() => onOpenModal('inventory')} />
             <HudBtn icon={<Wrench className="w-4 h-4" />} label="Craft" k="C" onClick={() => onOpenModal('craft')} />
@@ -306,8 +377,13 @@ export const GameHUD: React.FC<Props> = ({
 
       {/* BOTTOM SECTION */}
       <div className="flex flex-col items-center gap-2">
-        {/* Mobile Toasts */}
+        {/* Mobile Fire Banner & Toasts */}
         <div className="flex md:hidden flex-col items-center gap-1">
+          {hud.onFire && (
+            <div className="bg-rose-950/95 border border-orange-400 rounded-lg px-3 py-1.5 text-center text-xs font-bold text-orange-300">
+              ON FIRE ({hud.burnSeconds}s) — Enter River/Lake Water!
+            </div>
+          )}
           {toasts.slice(-2).map((t) => (
             <div
               key={t.id}
@@ -379,6 +455,42 @@ export const GameHUD: React.FC<Props> = ({
             )}
           </button>
         )}
+
+        {/* Active Hotbar Consumable / Structure Quick-Use */}
+        {!activeBuildType &&
+          onUseActiveHotbarItem &&
+          (() => {
+            const activeInst = resolveHotbarItem(save.hotbar[save.activeHotbarIndex] ?? null);
+            const activeDef = activeInst ? ITEMS[activeInst.itemId] : null;
+            if (
+              !activeDef ||
+              (activeDef.category !== 'food' &&
+                activeDef.id !== 'repair_kit' &&
+                !activeDef.placeableBuilding)
+            ) {
+              return null;
+            }
+            const verb = activeDef.placeableBuilding
+              ? 'Place'
+              : activeDef.id === 'water_flask' || activeDef.id === 'fresh_milk'
+                ? 'Drink'
+                : activeDef.id === 'repair_kit'
+                  ? 'Use'
+                  : 'Consume';
+            return (
+              <button
+                onClick={onUseActiveHotbarItem}
+                className="pointer-events-auto bg-[#0E1318]/92 hover:bg-slate-800 border border-teal-400/40 rounded-xl px-3.5 py-1.5 flex items-center gap-2 text-xs text-teal-200 shadow-lg cursor-pointer"
+              >
+                <span className="px-1.5 py-0.5 bg-teal-500 text-slate-950 font-bold rounded font-mono-num">
+                  G
+                </span>
+                <span className="font-semibold">
+                  {verb} {activeDef.name}
+                </span>
+              </button>
+            );
+          })()}
 
         {/* Bottom Controls Row (Mobile Joystick + Hotbar + Mobile Action Pad) */}
         <div className="w-full flex items-end justify-between gap-2">

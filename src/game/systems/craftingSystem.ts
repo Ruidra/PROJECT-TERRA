@@ -5,12 +5,34 @@ import {
   CraftingStationType,
   InventoryItemInstance,
   RecipeIngredient,
+  SeasonId,
 } from '../types/game';
 import {
   addItemToInventory,
   countItemInInventory,
   removeItemsFromInventory,
 } from './inventorySystem';
+
+export const SEASON_LABELS: Record<SeasonId, string> = {
+  spring: 'Spring',
+  summer: 'Summer',
+  autumn: 'Autumn',
+  winter: 'Winter',
+};
+
+export function formatSeasonNames(seasons: SeasonId[]): string {
+  return seasons.map((s) => SEASON_LABELS[s]).join(' & ');
+}
+
+export function isRecipeAllowedInSeason(
+  recipe: CraftingRecipe,
+  currentSeason?: SeasonId,
+): boolean {
+  if (!recipe.allowedSeasons || recipe.allowedSeasons.length === 0 || !currentSeason) {
+    return true;
+  }
+  return recipe.allowedSeasons.includes(currentSeason);
+}
 
 export interface CraftingValidationResult {
   canCraft: boolean;
@@ -48,6 +70,7 @@ export function validateCraft(
   unlockedRecipes: string[],
   maxSlots: number,
   activeStation: CraftingStationType,
+  currentSeason?: SeasonId,
 ): CraftingValidationResult {
   if (!recipe.unlockedByDefault && !unlockedRecipes.includes(recipe.id)) {
     return {
@@ -72,6 +95,15 @@ export function validateCraft(
     return {
       canCraft: false,
       reason: 'Requires Advanced Workbench',
+      missing: [],
+    };
+  }
+
+  // Seasonal crafting check
+  if (currentSeason && !isRecipeAllowedInSeason(recipe, currentSeason) && recipe.allowedSeasons) {
+    return {
+      canCraft: false,
+      reason: `Seasonal Recipe — Only craftable in ${formatSeasonNames(recipe.allowedSeasons)}`,
       missing: [],
     };
   }
@@ -117,6 +149,7 @@ export function executeCraft(
   unlockedRecipes: string[],
   maxSlots: number,
   activeStation: CraftingStationType,
+  currentSeason?: SeasonId,
 ): {
   ok: boolean;
   reason?: string;
@@ -129,6 +162,7 @@ export function executeCraft(
     unlockedRecipes,
     maxSlots,
     activeStation,
+    currentSeason,
   );
   if (!check.canCraft) {
     return {

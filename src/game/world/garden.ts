@@ -10,6 +10,52 @@ import {
 } from '../types/game';
 import { groundHeightAt } from './terrain';
 
+export function createStarterGreenhouseBuilding(): PlacedBuilding {
+  const gx = 10.8;
+  const gz = 16.4;
+  return {
+    id: 'homestead_greenhouse',
+    type: 'greenhouse',
+    position: [gx, groundHeightAt(gx, gz), gz],
+    rotationY: 0,
+    durability: 280,
+    maxDurability: 280,
+    ownerId: 'local_pioneer_1',
+    accessMode: 'shared',
+    createdAt: 1,
+  };
+}
+
+export function createGreenhousePlotsForBuilding(building: PlacedBuilding): GardenPlotState[] {
+  const localOffsets: [number, number][] = [
+    [-1.45, -1.35],
+    [1.45, -1.35],
+    [-1.45, 0.85],
+    [1.45, 0.85],
+  ];
+  const cos = Math.cos(building.rotationY || 0);
+  const sin = Math.sin(building.rotationY || 0);
+
+  return localOffsets.map(([lx, lz], idx) => {
+    const wx = Number((building.position[0] + lx * cos + lz * sin).toFixed(2));
+    const wz = Number((building.position[2] - lx * sin + lz * cos).toFixed(2));
+    const wy = Math.max(groundHeightAt(wx, wz), building.position[1] + 0.04);
+    const isStarterHerb = building.id === 'homestead_greenhouse' && idx === 0;
+    return {
+      id: `gh_${building.id}_plot_${idx + 1}`,
+      position: [wx, wy, wz],
+      cropId: isStarterHerb ? 'emerald_herb' : null,
+      growthProgress: isStarterHerb ? 40 : 0,
+      soilMoisture: isStarterHerb ? 82 : 68,
+      wateredToday: isStarterHerb,
+      protectedByGreenhouse: true,
+      stormDamaged: false,
+      plantedDay: isStarterHerb ? 1 : null,
+      greenhouseId: building.id,
+    };
+  });
+}
+
 export function createStarterGardenPlots(): GardenPlotState[] {
   const coords: [number, number][] = [
     [9.6, 7.6],
@@ -17,10 +63,10 @@ export function createStarterGardenPlots(): GardenPlotState[] {
     [9.6, 9.8],
     [11.6, 9.8],
   ];
-  return coords.map(([x, z], idx) => ({
+  const outdoor = coords.map(([x, z], idx) => ({
     id: `homestead_plot_${idx + 1}`,
-    position: [x, groundHeightAt(x, z), z],
-    cropId: idx === 0 ? 'spring_turnip' : null,
+    position: [x, groundHeightAt(x, z), z] as [number, number, number],
+    cropId: idx === 0 ? ('spring_turnip' as const) : null,
     growthProgress: idx === 0 ? 45 : 0,
     soilMoisture: idx === 0 ? 78 : 55,
     wateredToday: idx === 0,
@@ -28,6 +74,8 @@ export function createStarterGardenPlots(): GardenPlotState[] {
     stormDamaged: false,
     plantedDay: idx === 0 ? 1 : null,
   }));
+  const starterGh = createStarterGreenhouseBuilding();
+  return [...outdoor, ...createGreenhousePlotsForBuilding(starterGh)];
 }
 
 export function isPlotProtectedByGreenhouse(
@@ -36,9 +84,10 @@ export function isPlotProtectedByGreenhouse(
 ): boolean {
   for (const b of buildings) {
     if (b.type !== 'greenhouse') continue;
+    if (plot.greenhouseId && plot.greenhouseId === b.id) return true;
     const dx = plot.position[0] - b.position[0];
     const dz = plot.position[2] - b.position[2];
-    if (dx * dx + dz * dz <= 5.2 * 5.2) {
+    if (dx * dx + dz * dz <= 5.6 * 5.6) {
       return true;
     }
   }

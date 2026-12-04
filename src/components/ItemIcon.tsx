@@ -375,6 +375,45 @@ export const ItemIcon: React.FC<Props> = ({ itemId, size = 28, className = '' })
             <circle cx="16" cy="16" r="2.2" fill="#F97316" />
           </g>
         );
+      case 'winter_hearth_soup':
+        return (
+          <g>
+            <path d="M7 15 H25 C24 23, 21 25, 16 25 C11 25, 8 23, 7 15 Z" fill="#0F766E" stroke="#99F6E4" strokeWidth="1.4" />
+            <ellipse cx="16" cy="15" rx="8.8" ry="2.6" fill="#FDE68A" />
+            <path d="M12 10 Q13 7 12 5 M16 10 Q17 6.5 16 4.5 M20 10 Q21 7 20 5" stroke="#E0F2FE" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+            <circle cx="13.5" cy="15" r="1.4" fill="#38BDF8" />
+            <circle cx="18.5" cy="15.3" r="1.3" fill="#FB923C" />
+          </g>
+        );
+      case 'summer_fruit_salad':
+        return (
+          <g>
+            <path d="M6 16 H26 C24.5 23, 21 25, 16 25 C11 25, 7.5 23, 6 16 Z" fill="#F8FAFC" stroke="#38BDF8" strokeWidth="1.4" />
+            <circle cx="12" cy="14" r="3" fill="#FACC15" stroke="#B45309" strokeWidth="1" />
+            <circle cx="17" cy="13" r="3.1" fill="#FB923C" stroke="#B45309" strokeWidth="1" />
+            <circle cx="20.5" cy="15" r="2.7" fill="#F59E0B" stroke="#B45309" strokeWidth="1" />
+            <path d="M15 10 Q18 7 21 9 Q18 12 15 10 Z" fill="#10B981" />
+          </g>
+        );
+      case 'spring_garden_medley':
+        return (
+          <g>
+            <path d="M7 15 H25 C24 23, 21 25, 16 25 C11 25, 8 23, 7 15 Z" fill="#34D399" stroke="#065F46" strokeWidth="1.4" />
+            <ellipse cx="16" cy="15" rx="8.6" ry="2.6" fill="#A7F3D0" />
+            <circle cx="13.5" cy="14.8" r="1.8" fill="#FEF08A" />
+            <circle cx="18.5" cy="15" r="1.6" fill="#F8FAFC" />
+            <path d="M16 11 Q19 7 22 9" stroke="#10B981" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          </g>
+        );
+      case 'autumn_pumpkin_soup':
+        return (
+          <g>
+            <path d="M7 15 H25 C24 23, 21 25, 16 25 C11 25, 8 23, 7 15 Z" fill="#9A3412" stroke="#FDBA74" strokeWidth="1.4" />
+            <ellipse cx="16" cy="15" rx="8.8" ry="2.7" fill="#F97316" />
+            <path d="M11.5 15 Q16 13.3 20.5 15" stroke="#FEF3C7" strokeWidth="1.4" fill="none" />
+            <path d="M14 10 Q15 7 14 5.5 M18 10 Q19 7 18 5.5" stroke="#FDE68A" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+          </g>
+        );
       case 'garden_plot_item':
         return (
           <g>
@@ -389,6 +428,69 @@ export const ItemIcon: React.FC<Props> = ({ itemId, size = 28, className = '' })
             <path d="M6 25 V14 Q16 5 26 14 V25 Z" fill="#7DD3FC" fillOpacity="0.45" stroke="#BAE6FD" strokeWidth="1.6" />
             <line x1="16" y1="9" x2="16" y2="25" stroke="#E2E8F0" strokeWidth="1.3" />
             <line x1="6" y1="16" x2="26" y2="16" stroke="#E2E8F0" strokeWidth="1.3" />
+          </g>
+        );
+      case 'fishing_rod':
+        return (
+          <g fill="none">
+            <path d="M6 26 Q14 14 25 6" stroke="#A16207" strokeWidth="2.6" strokeLinecap="round" />
+            <path d="M25 6 L25 19" stroke="#E2E8F0" strokeWidth="1.2" />
+            <circle cx="25" cy="21" r="2.2" fill="#38BDF8" stroke="#0284C7" strokeWidth="1.1" />
+            <circle cx="11" cy="21" r="2.2" fill="#94A3B8" stroke="#475569" strokeWidth="1.1" />
+          </g>
+        );
+      case 'emerald_herb_seed':
+      case 'starfruit_melon_seed': {
+        const sCol = itemId === 'emerald_herb_seed' ? '#10B981' : '#FACC15';
+        return (
+          <g>
+            <rect x="8" y="8" width="16" height="18" rx="3" fill="#064E3B" stroke="#A7F3D0" strokeWidth="1.3" />
+            <circle cx="16" cy="17" r="4.5" fill={sCol} />
+            <path d="M16 12 V9" stroke="#6EE7B7" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
+        );
+      }
+      case 'emerald_herb':
+        return (
+          <g>
+            <path d="M16 25 Q10 18 9 9 Q15 11 16 18 Z" fill="#10B981" stroke="#047857" strokeWidth="1.3" />
+            <path d="M16 25 Q22 18 23 9 Q17 11 16 18 Z" fill="#34D399" stroke="#047857" strokeWidth="1.3" />
+            <path d="M16 25 V7" stroke="#6EE7B7" strokeWidth="1.6" strokeLinecap="round" />
+          </g>
+        );
+      case 'starfruit_melon':
+        return (
+          <g>
+            <polygon
+              points="16,5 19.5,12 27,13 21.5,18.5 23,26 16,22.2 9,26 10.5,18.5 5,13 12.5,12"
+              fill="#FACC15"
+              stroke="#B45309"
+              strokeWidth="1.4"
+            />
+          </g>
+        );
+      case 'raw_fish':
+        return (
+          <g>
+            <ellipse cx="17" cy="16" rx="8.5" ry="5" fill="#38BDF8" stroke="#0369A1" strokeWidth="1.4" />
+            <polygon points="9,16 4,11 4,21" fill="#0EA5E9" stroke="#0369A1" strokeWidth="1.3" />
+            <circle cx="21.5" cy="15" r="1.4" fill="#0F172A" />
+          </g>
+        );
+      case 'grilled_fish':
+        return (
+          <g>
+            <ellipse cx="17" cy="16" rx="8.5" ry="5" fill="#D97706" stroke="#78350F" strokeWidth="1.4" />
+            <polygon points="9,16 4,11 4,21" fill="#B45309" stroke="#78350F" strokeWidth="1.3" />
+            <line x1="14" y1="12" x2="14" y2="20" stroke="#451A03" strokeWidth="1.4" />
+            <line x1="18" y1="12" x2="18" y2="20" stroke="#451A03" strokeWidth="1.4" />
+            <circle cx="21.5" cy="15" r="1.2" fill="#FEF3C7" />
+          </g>
+        );
+      case 'shark_fin':
+        return (
+          <g>
+            <path d="M7 25 Q11 8 24 5 Q20 15 23 25 Z" fill="#475569" stroke="#94A3B8" strokeWidth="1.5" />
           </g>
         );
 

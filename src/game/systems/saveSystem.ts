@@ -10,7 +10,11 @@ import {
   PartnerState,
   TerraSaveData,
 } from '../types/game';
-import { createStarterGardenPlots } from '../world/garden';
+import {
+  createGreenhousePlotsForBuilding,
+  createStarterGardenPlots,
+  createStarterGreenhouseBuilding,
+} from '../world/garden';
 import {
   BASE_INVENTORY_SLOTS,
   createItemInstance,
@@ -33,6 +37,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
     window.matchMedia?.('(pointer: coarse)').matches
       ? 'medium'
       : 'high',
+  bloomEnabled: true,
   cameraSensitivity: 1.0,
   masterVolume: 0.75,
   musicVolume: 0.45,
@@ -55,9 +60,25 @@ export function createInitialSaveData(): TerraSaveData {
   const hay = createItemInstance('fresh_hay', 2);
   const turnipSeeds = createItemInstance('spring_turnip_seed', 3);
   const sunberrySeeds = createItemInstance('sunberry_seed', 2);
+  const herbSeeds = createItemInstance('emerald_herb_seed', 3);
+  const starfruitSeeds = createItemInstance('starfruit_melon_seed', 2);
+  const fishingRod = createItemInstance('fishing_rod', 1, 1);
 
   const inventory = ensureInventorySize(
-    [pick, berries, flask, wood, stone, kibble, hay, turnipSeeds, sunberrySeeds],
+    [
+      pick,
+      berries,
+      flask,
+      wood,
+      stone,
+      kibble,
+      hay,
+      turnipSeeds,
+      sunberrySeeds,
+      herbSeeds,
+      starfruitSeeds,
+      fishingRod,
+    ],
     BASE_INVENTORY_SLOTS,
   );
 
@@ -82,7 +103,7 @@ export function createInitialSaveData(): TerraSaveData {
     xp: 0,
     level: 1,
     inventory,
-    hotbar: [axe.uid, pick.uid, berries.uid, flask.uid, null, null],
+    hotbar: [axe.uid, pick.uid, berries.uid, flask.uid, herbSeeds.uid, fishingRod.uid],
     activeHotbarIndex: 0,
     equipment: {
       head: null,
@@ -106,6 +127,7 @@ export function createInitialSaveData(): TerraSaveData {
         accessMode: 'shared',
         createdAt: Date.now(),
       },
+      createStarterGreenhouseBuilding(),
     ],
     survival: {
       enabled: true,
@@ -250,10 +272,22 @@ export function loadSavedGame(): TerraSaveData | null {
         }
       : baseWeatherState;
 
+    const migratedBuildings = Array.isArray(parsed.buildings)
+      ? [...parsed.buildings]
+      : [...fallback.buildings];
+    if (!migratedBuildings.some((b) => b.type === 'greenhouse')) {
+      migratedBuildings.push(createStarterGreenhouseBuilding());
+    }
+
     const gardenPlots =
       Array.isArray(parsed.gardenPlots) && parsed.gardenPlots.length > 0
-        ? parsed.gardenPlots
-        : fallback.gardenPlots;
+        ? [...parsed.gardenPlots]
+        : [...fallback.gardenPlots];
+    for (const b of migratedBuildings) {
+      if (b.type === 'greenhouse' && !gardenPlots.some((p) => p.greenhouseId === b.id)) {
+        gardenPlots.push(...createGreenhousePlotsForBuilding(b));
+      }
+    }
 
     return {
       ...fallback,
@@ -287,7 +321,16 @@ export function loadSavedGame(): TerraSaveData | null {
             : fallback.family.partner.memories,
         },
         children: Array.isArray(parsed.family?.children)
-          ? parsed.family.children
+          ? parsed.family.children.map((ch) => ({
+              ...ch,
+              obedience: typeof ch.obedience === 'number' ? ch.obedience : 82,
+              mischiefReason: ch.mischiefReason ?? null,
+              timeOutUntilTime:
+                typeof ch.timeOutUntilTime === 'number' && Number.isFinite(ch.timeOutUntilTime)
+                  ? ((ch.timeOutUntilTime % 24) + 24) % 24
+                  : null,
+              choresCompleted: typeof ch.choresCompleted === 'number' ? ch.choresCompleted : 0,
+            }))
           : fallback.family.children,
         photos: Array.isArray(parsed.family?.photos)
           ? parsed.family.photos
@@ -330,11 +373,11 @@ export function loadSavedGame(): TerraSaveData | null {
         ? parsed.discoveredLocations
         : fallback.discoveredLocations,
       discoveredCreatures: parsed.discoveredCreatures ?? fallback.discoveredCreatures,
-      buildings: Array.isArray(parsed.buildings) ? parsed.buildings : fallback.buildings,
+      buildings: migratedBuildings,
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : fallback.inventory,
       hotbar: Array.isArray(parsed.hotbar) ? parsed.hotbar : fallback.hotbar,
       unlockedRecipes: Array.isArray(parsed.unlockedRecipes)
-        ? parsed.unlockedRecipes
+        ? Array.from(new Set([...parsed.unlockedRecipes, ...fallback.unlockedRecipes]))
         : fallback.unlockedRecipes,
       pets: Array.isArray(parsed.pets) ? parsed.pets : fallback.pets,
       farmAnimals: Array.isArray(parsed.farmAnimals)

@@ -358,40 +358,93 @@ export function createBuildingModel(
 
     case 'greenhouse': {
       const glassMat = new THREE.MeshPhysicalMaterial({
-        color: 0xbfeaff,
+        color: 0xc8f0ff,
         transparent: true,
-        opacity: 0.36,
-        roughness: 0.12,
-        metalness: 0.08,
+        opacity: 0.3,
+        roughness: 0.1,
+        metalness: 0.06,
         transmission: 0.35,
         depthWrite: false,
+        side: THREE.DoubleSide,
       });
-      const baseCurb = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.45, 4.6), stoneMat);
-      baseCurb.position.y = 0.22;
-      // Timber framing ribs
+      const floorPlankMat = new THREE.MeshStandardMaterial({ color: 0x8a5e3c, roughness: 0.88 });
+      // Perimeter stone curbs (leaving 2.0m front doorway gap at +Z)
+      const backCurb = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.34, 0.24), stoneMat);
+      backCurb.position.set(0, 0.17, -2.85);
+      const leftCurb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 5.7), stoneMat);
+      leftCurb.position.set(-2.85, 0.17, 0);
+      const rightCurb = leftCurb.clone();
+      rightCurb.position.x = 2.85;
+      const frontCurbL = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.34, 0.24), stoneMat);
+      frontCurbL.position.set(-1.97, 0.17, 2.85);
+      const frontCurbR = frontCurbL.clone();
+      frontCurbR.position.x = 1.97;
+      const threshold = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.08, 0.55), floorPlankMat);
+      threshold.position.set(0, 0.04, 2.85);
+      // Central timber walkway inside greenhouse (4 corner quadrants fit raised planter beds)
+      const aisleZ = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 5.4), floorPlankMat);
+      aisleZ.position.set(0, 0.03, 0.1);
+      const aisleX = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.06, 0.72), floorPlankMat);
+      aisleX.position.set(0, 0.03, -0.25);
+      g.add(backCurb, leftCurb, rightCurb, frontCurbL, frontCurbR, threshold, aisleZ, aisleX);
+
+      // Timber corner & doorway framing posts
       for (const [cx, cz] of [
-        [-2.15, -2.15],
-        [2.15, -2.15],
-        [-2.15, 2.15],
-        [2.15, 2.15],
+        [-2.82, -2.82],
+        [2.82, -2.82],
+        [-2.82, 2.82],
+        [2.82, 2.82],
+        [-1.02, 2.82],
+        [1.02, 2.82],
       ]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 0.18), darkWoodMat);
-        post.position.set(cx, 1.45, cz);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.45, 0.16), darkWoodMat);
+        post.position.set(cx, 1.35, cz);
         g.add(post);
       }
-      const glassWalls = new THREE.Mesh(new THREE.BoxGeometry(4.35, 2.0, 4.35), glassMat);
-      glassWalls.position.y = 1.45;
-      const roofDome = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.35, 4), glassMat);
+      // Doorway lintel beam
+      const doorLintel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.2, 0.2), darkWoodMat);
+      doorLintel.position.set(0, 2.45, 2.82);
+      g.add(doorLintel);
+
+      // Open-doorway glass wall panels
+      const glassBack = new THREE.Mesh(new THREE.BoxGeometry(5.55, 2.15, 0.08), glassMat);
+      glassBack.position.set(0, 1.42, -2.82);
+      const glassL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 5.55), glassMat);
+      glassL.position.set(-2.82, 1.42, 0);
+      const glassR = glassL.clone();
+      glassR.position.x = 2.82;
+      const glassFrontL = new THREE.Mesh(new THREE.BoxGeometry(1.72, 2.15, 0.08), glassMat);
+      glassFrontL.position.set(-1.92, 1.42, 2.82);
+      const glassFrontR = glassFrontL.clone();
+      glassFrontR.position.x = 1.92;
+      const glassTransom = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.42, 0.08), glassMat);
+      glassTransom.position.set(0, 2.68, 2.82);
+
+      // Pyramidal crystal roof dome
+      const roofDome = new THREE.Mesh(new THREE.ConeGeometry(4.15, 1.55, 4), glassMat);
       roofDome.rotation.y = Math.PI / 4;
-      roofDome.position.y = 3.1;
-      const ridgeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.4), woodMat);
-      ridgeFrame.position.y = 2.48;
-      const warmLamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), emberMat);
-      warmLamp.position.y = 2.7;
-      g.add(baseCurb, glassWalls, roofDome, ridgeFrame, warmLamp);
+      roofDome.position.y = 3.35;
+      const ridgeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 5.65), woodMat);
+      ridgeFrame.position.y = 2.58;
+      const crossFrame = new THREE.Mesh(new THREE.BoxGeometry(5.65, 0.16, 0.16), woodMat);
+      crossFrame.position.y = 2.58;
+      const warmLamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), emberMat);
+      warmLamp.position.y = 2.92;
+      g.add(
+        glassBack,
+        glassL,
+        glassR,
+        glassFrontL,
+        glassFrontR,
+        glassTransom,
+        roofDome,
+        ridgeFrame,
+        crossFrame,
+        warmLamp,
+      );
       if (!isPreview) {
-        const light = new THREE.PointLight(0xfef08a, 1.4, 11, 1.7);
-        light.position.y = 2.4;
+        const light = new THREE.PointLight(0xfef08a, 1.85, 13, 1.5);
+        light.position.y = 2.7;
         g.add(light);
       }
       break;

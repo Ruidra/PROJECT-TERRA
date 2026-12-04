@@ -10,7 +10,7 @@ export interface RapierPhysicsContext {
   playerBody: RAPIER.RigidBody;
   playerCollider: RAPIER.Collider;
   controller: RAPIER.KinematicCharacterController;
-  buildingColliders: Map<string, RAPIER.Collider>;
+  buildingColliders: Map<string, RAPIER.Collider[]>;
   stepPlayer: (
     desiredMove: { x: number; y: number; z: number },
     dt: number,
@@ -22,6 +22,13 @@ export interface RapierPhysicsContext {
     z: number,
     radius: number,
     height: number,
+  ) => void;
+  addGreenhouseCollider: (
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    rotationY: number,
   ) => void;
   removeBuildingCollider: (id: string) => void;
   setPlayerPosition: (x: number, y: number, z: number) => void;
@@ -95,7 +102,7 @@ export async function createRapierPhysics(
   controller.setMaxSlopeClimbAngle((52 * Math.PI) / 180);
   controller.setMinSlopeSlideAngle((58 * Math.PI) / 180);
 
-  const buildingColliders = new Map<string, RAPIER.Collider>();
+  const buildingColliders = new Map<string, RAPIER.Collider[]>();
 
   const addBuildingCollider = (
     id: string,
@@ -113,13 +120,47 @@ export async function createRapierPhysics(
         z,
       ),
     );
-    buildingColliders.set(id, c);
+    buildingColliders.set(id, [c]);
+  };
+
+  const addGreenhouseCollider = (
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    rotationY: number,
+  ) => {
+    if (buildingColliders.has(id)) return;
+    const cos = Math.cos(rotationY);
+    const sin = Math.sin(rotationY);
+    const qy = Math.sin(rotationY * 0.5);
+    const qw = Math.cos(rotationY * 0.5);
+    // 5 perimeter wall segments leaving front +Z archway (x in [-1.0, 1.0]) open to walk inside
+    const walls: [number, number, number, number][] = [
+      [0, -2.85, 2.9, 0.16], // back wall
+      [-2.85, 0, 0.16, 2.9], // left wall
+      [2.85, 0, 0.16, 2.9], // right wall
+      [-1.95, 2.85, 0.92, 0.16], // front-left wall
+      [1.95, 2.85, 0.92, 0.16], // front-right wall
+    ];
+    const cols: RAPIER.Collider[] = [];
+    for (const [lx, lz, rx, rz] of walls) {
+      const wx = x + lx * cos + lz * sin;
+      const wz = z - lx * sin + lz * cos;
+      const desc = RAPIER.ColliderDesc.cuboid(rx, 1.4, rz)
+        .setTranslation(wx, y + 1.4, wz)
+        .setRotation({ x: 0, y: qy, z: 0, w: qw });
+      cols.push(world.createCollider(desc));
+    }
+    buildingColliders.set(id, cols);
   };
 
   const removeBuildingCollider = (id: string) => {
-    const col = buildingColliders.get(id);
-    if (col) {
-      world.removeCollider(col, true);
+    const cols = buildingColliders.get(id);
+    if (cols) {
+      for (const col of cols) {
+        world.removeCollider(col, true);
+      }
       buildingColliders.delete(id);
     }
   };
@@ -167,6 +208,7 @@ export async function createRapierPhysics(
     buildingColliders,
     stepPlayer,
     addBuildingCollider,
+    addGreenhouseCollider,
     removeBuildingCollider,
     setPlayerPosition,
     dispose: () => {

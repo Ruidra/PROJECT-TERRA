@@ -4,6 +4,11 @@ import { BuildingModal } from './components/BuildingModal';
 import { CharacterModal } from './components/CharacterModal';
 import { CraftingModal } from './components/CraftingModal';
 import { EquipmentModal } from './components/EquipmentModal';
+import {
+  ChildDisciplineAction,
+  ChildNurtureAction,
+  FamilyModal,
+} from './components/FamilyModal';
 import { GameHUD } from './components/GameHUD';
 import { InventoryModal } from './components/InventoryModal';
 import { JournalModal } from './components/JournalModal';
@@ -56,6 +61,7 @@ import {
 } from './game/systems/saveSystem';
 import {
   applyXpAndLevel,
+  computeFoodSurvivalEffects,
   evaluateQuests,
 } from './game/systems/survivalSystem';
 import {
@@ -67,11 +73,15 @@ import {
 import {
   ActiveCraftTask,
   BuildingType,
+  CharacterGender,
+  ChildGrowthStage,
   CraftingRecipe,
   CraftingStationType,
   CreatureSpeciesId,
   DomesticPet,
   EquipmentSlot,
+  FamilyChildMember,
+  FamilyPhotoRecord,
   FarmAnimal,
   FarmAnimalSpeciesId,
   GameSettings,
@@ -88,7 +98,11 @@ import {
   SleepPeriodOption,
   TerraSaveData,
 } from './game/types/game';
-import { harvestCropYield, stepGardenPlotsSimulation } from './game/world/garden';
+import {
+  createGreenhousePlotsForBuilding,
+  harvestCropYield,
+  stepGardenPlotsSimulation,
+} from './game/world/garden';
 
 type ActiveModal =
   | null
@@ -101,6 +115,7 @@ type ActiveModal =
   | 'weapons'
   | 'character'
   | 'relationships'
+  | 'family'
   | 'animals'
   | 'weather'
   | 'pause'
@@ -143,6 +158,7 @@ export default function App() {
     activity: save.family.partner.currentActivity,
     mode: save.family.partner.mode,
   });
+  const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
   const [playerPose, setPlayerPose] = useState<PlayerPose>('standing');
   const [animalModalContext, setAnimalModalContext] = useState<{
     tab: FarmModalTab;
@@ -160,6 +176,7 @@ export default function App() {
     y: 2,
     z: 16,
     yaw: 0,
+    camYaw: save.yaw,
     regionName: 'Green Forest',
     regionId: 'green_forest',
     periodLabel: 'Morning',
@@ -184,7 +201,28 @@ export default function App() {
     partnerActivity: save.family.partner.currentActivity,
     partnerMode: save.family.partner.mode,
     partnerInsideHouse: save.family.partner.insideHouse,
+    onFire: false,
+    burnSeconds: 0,
+    inWater: false,
+    inGreenhouse: false,
   });
+
+  const toastTimersRef = useRef<number[]>([]);
+  const craftTimerRef = useRef<number | null>(null);
+  const useActiveHotbarRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    return () => {
+      for (const tid of toastTimersRef.current) {
+        window.clearTimeout(tid);
+      }
+      toastTimersRef.current = [];
+      if (craftTimerRef.current !== null) {
+        window.clearTimeout(craftTimerRef.current);
+        craftTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const pushToast = useCallback(
     (
@@ -194,9 +232,11 @@ export default function App() {
     ) => {
       const id = createUid('toast');
       setToasts((prev) => [...prev.slice(-4), { id, title, detail, tone, createdAt: Date.now() }]);
-      window.setTimeout(() => {
+      const tid = window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
+        toastTimersRef.current = toastTimersRef.current.filter((x) => x !== tid);
       }, 3800);
+      toastTimersRef.current.push(tid);
     },
     [],
   );
@@ -402,6 +442,61 @@ export default function App() {
         setPartnerModalOpen(true);
         engineRef.current?.setPaused(true);
       },
+      onInteractChild: (childId) => {
+        setSelectedChildId(childId);
+        setActiveModal('family');
+        engineRef.current?.setPaused(true);
+      },
+      onChildMischief: (childId, reason) => {
+        commitSave((prev) => {
+          const target = prev.family.children.find((c) => c.id === childId);
+          if (!target || target.mischiefReason) return prev;
+          pushToast(`${target.name} Needs Guidance`, reason, 'warning');
+          return {
+            ...prev,
+            family: {
+              ...prev.family,
+              children: prev.family.children.map((c) =>
+                c.id === childId
+                  ? {
+                      ...c,
+                      mood: 'tired',
+                      obedience: Math.max(25, (c.obedience ?? 82) - 5),
+                      mischiefReason: reason,
+                    }
+                  : c,
+              ),
+            },
+          };
+        });
+      },
+      onClearChildTimeOut: (childId) => {
+        commitSave((prev) => {
+          const target = prev.family.children.find((c) => c.id === childId);
+          if (!target || target.timeOutUntilTime == null) return prev;
+          pushToast(
+            'Time-Out Finished',
+            `${target.name} calmed down and is ready to listen again.`,
+            'success',
+          );
+          return {
+            ...prev,
+            family: {
+              ...prev.family,
+              children: prev.family.children.map((c) =>
+                c.id === childId
+                  ? {
+                      ...c,
+                      timeOutUntilTime: null,
+                      mood: 'content',
+                      obedience: Math.min(100, (c.obedience ?? 82) + 4),
+                    }
+                  : c,
+              ),
+            },
+          };
+        });
+      },
       onInteractAnimal: (kind, id) => {
         setAnimalModalContext({
           tab: kind === 'pet' ? 'pets' : 'farm',
@@ -415,6 +510,41 @@ export default function App() {
         setSelectedGardenPlotId(plotId);
         setActiveModal('weather');
         engineRef.current?.setPaused(true);
+      },
+      onQuickPlantGardenPlot: (plotId, hotbarUid) => {
+        const cur = saveRef.current;
+        const plot = cur.gardenPlots.find((p) => p.id === plotId);
+        const slotItem = cur.inventory.find((x) => x?.uid === hotbarUid);
+        if (!plot || plot.cropId || plot.stormDamaged || !slotItem) return false;
+        const itemDef = ITEMS[slotItem.itemId];
+        const cropId = itemDef?.plantsCropId;
+        if (!cropId) return false;
+        const cropDef = CROP_DEFINITIONS[cropId];
+        commitSave((prev) => {
+          const rem = removeItemsFromInventory(prev.inventory, [{ itemId: slotItem.itemId, quantity: 1 }]);
+          if (!rem.ok) return prev;
+          return {
+            ...prev,
+            inventory: rem.nextInventory,
+            gardenPlots: prev.gardenPlots.map((p) =>
+              p.id === plotId
+                ? {
+                    ...p,
+                    cropId,
+                    growthProgress: 0,
+                    stormDamaged: false,
+                    plantedDay: prev.dayCount,
+                  }
+                : p,
+            ),
+          };
+        });
+        pushToast(
+          plot.protectedByGreenhouse ? 'Planted in Greenhouse!' : 'Crop Planted!',
+          `Sowed ${cropDef.name} directly from hotbar.`,
+          'success',
+        );
+        return true;
       },
       onOpenFarmModal: (initialTab = 'farm') => {
         setAnimalModalContext({ tab: initialTab, petId: null, farmId: null });
@@ -477,6 +607,45 @@ export default function App() {
             false,
             roll.weatherState.ambientTempC,
           );
+          const STAGE_ORDER: ChildGrowthStage[] = [
+            'baby',
+            'toddler',
+            'young_child',
+            'older_child',
+            'teenager',
+          ];
+          const daysPerStage = Math.max(1, prev.family.agingDaysPerStage || 4);
+          const nextChildren =
+            dayDelta > 0
+              ? prev.family.children.map((child) => {
+                  const nextAge = child.ageDays + dayDelta;
+                  const targetStageIdx = Math.min(
+                    STAGE_ORDER.length - 1,
+                    Math.floor(nextAge / daysPerStage),
+                  );
+                  const curIdx = STAGE_ORDER.indexOf(child.stage);
+                  const nextStage =
+                    targetStageIdx > curIdx ? STAGE_ORDER[targetStageIdx] : child.stage;
+                  if (nextStage !== child.stage) {
+                    pushToast(
+                      `Milestone! ${child.name} Grew Up`,
+                      `${child.name} is now a ${nextStage.replace('_', ' ')}!`,
+                      'discovery',
+                    );
+                  }
+                  return {
+                    ...child,
+                    ageDays: nextAge,
+                    stage: nextStage,
+                    timeOutUntilTime: null,
+                    needs: {
+                      ...child.needs,
+                      sleep: 100,
+                      comfort: Math.min(100, child.needs.comfort + 20),
+                    },
+                  };
+                })
+              : prev.family.children;
           return {
             ...prev,
             worldTime: wakeTime,
@@ -488,6 +657,10 @@ export default function App() {
             pets: steppedAnimals.pets,
             farmAnimals: steppedAnimals.farmAnimals,
             farm: steppedAnimals.farm,
+            family: {
+              ...prev.family,
+              children: nextChildren,
+            },
             survival: {
               ...prev.survival,
               rest: Math.max(prev.survival.rest, restGain),
@@ -554,6 +727,10 @@ export default function App() {
         }
         setActiveModal((cur) => {
           if (cur) {
+            if (cur === 'family') {
+              setSelectedChildId(null);
+              engineRef.current?.setTalkingChild(null);
+            }
             engineRef.current?.setPaused(false);
             return null;
           }
@@ -580,6 +757,9 @@ export default function App() {
       },
       onHotbarSlot: (idx) => {
         handleSelectHotbar(idx);
+      },
+      onUseActiveHotbarItem: () => {
+        useActiveHotbarRef.current();
       },
       onPlaceRequested: (type, pos, rotY) => {
         handlePlaceBuilding(type, pos, rotY);
@@ -744,29 +924,49 @@ export default function App() {
     }
 
     if (def.category === 'food') {
+      if (def.id === 'water_flask') {
+        engineRef.current?.extinguishFire('flask');
+      }
       commitSave((prev) => {
         const inv = [...prev.inventory];
         const cur = inv[invIdx];
         if (!cur) return prev;
         inv[invIdx] = cur.quantity > 1 ? { ...cur, quantity: cur.quantity - 1 } : null;
         const st = prev.survival;
+        const fx = computeFoodSurvivalEffects(def, prev.seasonState.season);
         soundEngine.playCraftSuccess();
-        pushToast('Consumed', def.name, 'success');
+        pushToast(
+          fx.bonusApplied ? `${def.name} (${fx.bonusLabel})` : 'Consumed',
+          fx.bonusApplied ? 'Seasonal cooking bonus applied!' : def.name,
+          fx.bonusApplied ? 'discovery' : 'success',
+        );
         return {
           ...prev,
           inventory: inv,
           survival: {
             ...st,
-            hunger: Math.min(100, st.hunger + (def.stats?.hungerRestore ?? 0)),
-            thirst: Math.min(100, st.thirst + (def.stats?.thirstRestore ?? 0)),
-            health: Math.min(st.maxHealth, st.health + (def.stats?.healthRestore ?? 0)),
-            rest: Math.min(100, st.rest + (def.stats?.restRestore ?? 0)),
-            temperature: Math.min(37.4, st.temperature + (def.stats?.tempRestore ?? 0)),
+            hunger: Math.min(100, st.hunger + fx.hungerRestore),
+            thirst: Math.min(100, st.thirst + fx.thirstRestore),
+            health: Math.min(st.maxHealth, st.health + fx.healthRestore),
+            stamina: Math.min(st.maxStamina, st.stamina + fx.staminaRestore),
+            rest: Math.min(100, st.rest + fx.restRestore),
+            temperature: Math.max(35.8, Math.min(37.8, st.temperature + fx.tempRestore)),
           },
         };
       });
     }
   };
+
+  const handleUseActiveHotbarItem = () => {
+    const curSave = saveRef.current;
+    const uid = curSave.hotbar[curSave.activeHotbarIndex];
+    if (!uid) return;
+    const invIdx = curSave.inventory.findIndex((x) => x?.uid === uid);
+    if (invIdx !== -1) {
+      handleUseInventoryItem(invIdx);
+    }
+  };
+  useActiveHotbarRef.current = handleUseActiveHotbarItem;
 
   const handleStartCraft = (recipe: CraftingRecipe) => {
     if (activeCraft) return;
@@ -779,7 +979,11 @@ export default function App() {
     setActiveCraft(task);
     soundEngine.playUiClick();
 
-    window.setTimeout(() => {
+    if (craftTimerRef.current !== null) {
+      window.clearTimeout(craftTimerRef.current);
+    }
+    craftTimerRef.current = window.setTimeout(() => {
+      craftTimerRef.current = null;
       setActiveCraft(null);
       commitSave((prev) => {
         const maxSlots = getTotalSlots(prev.equipment);
@@ -789,6 +993,7 @@ export default function App() {
           prev.unlockedRecipes,
           maxSlots,
           task.station,
+          prev.seasonState.season,
         );
         if (!res.ok) {
           pushToast('Crafting Cancelled', res.reason ?? 'Missing materials', 'warning');
@@ -977,7 +1182,9 @@ export default function App() {
                 plantedDay: null,
               },
             ]
-          : prev.gardenPlots;
+          : type === 'greenhouse'
+            ? [...prev.gardenPlots, ...createGreenhousePlotsForBuilding(building)]
+            : prev.gardenPlots;
 
       return {
         ...prev,
@@ -1018,7 +1225,9 @@ export default function App() {
         gardenPlots:
           target.type === 'garden_plot'
             ? prev.gardenPlots.filter((p) => p.id !== `plot_${buildingId}`)
-            : prev.gardenPlots,
+            : target.type === 'greenhouse'
+              ? prev.gardenPlots.filter((p) => p.greenhouseId !== buildingId)
+              : prev.gardenPlots,
       };
     });
   };
@@ -1478,6 +1687,327 @@ export default function App() {
     return isFav
       ? `Oh, ${def?.name ?? 'this'} is my absolute favorite! Thank you so much, ${saveRef.current.characterProfile.name}.`
       : `Thank you for this ${def?.name ?? 'gift'}—you always know how to brighten my day.`;
+  };
+
+  // ============================================================
+  // Happy Family, Children Lifecycle & Non-Violent Discipline
+  // ============================================================
+
+  const handleWelcomeChild = (
+    name: string,
+    gender: CharacterGender,
+    startStage: 'baby' | 'toddler',
+  ) => {
+    soundEngine.playDiscovery();
+    commitSave((prev) => {
+      if (prev.family.children.length >= 4) {
+        pushToast('Full Household', 'Green Valley Homestead already has 4 children.', 'info');
+        return prev;
+      }
+      const cleanName = name.trim() || (gender === 'female' ? 'Lily' : 'Leo');
+      const personalities = [
+        'Curious & Cheerful',
+        'Playful & Spirited',
+        'Gentle & Observant',
+        'Creative & Bright',
+      ];
+      const toys = ['Wooden Block Set', 'Plush Valley Fox', 'Painted Kite', 'Storybook'];
+      const outfits = ['#D86C5D', '#4A9682', '#5C82B8', '#C68B3C'];
+      const idx = prev.family.children.length;
+      const daysPerStage = Math.max(1, prev.family.agingDaysPerStage || 4);
+      const newChild: FamilyChildMember = {
+        id: createUid('child'),
+        name: cleanName,
+        gender,
+        stage: startStage,
+        ageDays: startStage === 'toddler' ? daysPerStage : 0,
+        skinTone: prev.characterProfile.skinTone,
+        hairStyle: gender === 'female' ? 'curly_bob' : 'short_crop',
+        hairColor: idx % 2 === 0 ? prev.characterProfile.hairColor : prev.family.partner.appearance.hairColor,
+        outfitColor: outfits[idx % outfits.length],
+        personality: personalities[idx % personalities.length],
+        mood: 'joyful',
+        needs: {
+          hunger: 92,
+          sleep: 95,
+          comfort: 95,
+          happiness: 94,
+          attention: 92,
+        },
+        skills: {
+          curiosity: startStage === 'toddler' ? 18 : 6,
+          creativity: startStage === 'toddler' ? 16 : 5,
+          kindness: 15,
+        },
+        favoriteToy: toys[idx % toys.length],
+        carried: false,
+        obedience: 86,
+        mischiefReason: null,
+        timeOutUntilTime: null,
+        choresCompleted: 0,
+      };
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 55);
+      pushToast('New Family Member!', `${cleanName} has joined your Homestead (+55 XP)`, 'discovery');
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        family: {
+          ...prev.family,
+          children: [...prev.family.children, newChild],
+          partner: {
+            ...prev.family.partner,
+            happiness: Math.min(100, prev.family.partner.happiness + 12),
+            relationship: Math.min(100, prev.family.partner.relationship + 8),
+            memories: [
+              ...prev.family.partner.memories.slice(-7),
+              `Day ${prev.dayCount}: Welcomed ${cleanName} into our home.`,
+            ],
+          },
+        },
+      };
+    });
+  };
+
+  const handleNurtureChild = (childId: string, action: ChildNurtureAction): string => {
+    const child = saveRef.current.family.children.find((c) => c.id === childId);
+    if (!child) return '';
+    soundEngine.playHeartMoment();
+
+    commitSave((prev) => {
+      const target = prev.family.children.find((c) => c.id === childId);
+      if (!target) return prev;
+      const needs = { ...target.needs };
+      const skills = { ...target.skills };
+      let obedience = target.obedience ?? 82;
+
+      if (action === 'feed') {
+        needs.hunger = Math.min(100, needs.hunger + 35);
+        needs.comfort = Math.min(100, needs.comfort + 12);
+        needs.happiness = Math.min(100, needs.happiness + 8);
+      } else if (action === 'play') {
+        needs.happiness = Math.min(100, needs.happiness + 22);
+        needs.attention = Math.min(100, needs.attention + 25);
+        needs.sleep = Math.max(15, needs.sleep - 6);
+        skills.creativity = Math.min(100, skills.creativity + 6);
+      } else if (action === 'praise') {
+        needs.happiness = Math.min(100, needs.happiness + 18);
+        needs.attention = Math.min(100, needs.attention + 18);
+        needs.comfort = Math.min(100, needs.comfort + 15);
+        obedience = Math.min(100, obedience + 6);
+        skills.kindness = Math.min(100, skills.kindness + 5);
+      } else if (action === 'teach') {
+        needs.attention = Math.min(100, needs.attention + 20);
+        skills.curiosity = Math.min(100, skills.curiosity + 8);
+        skills.kindness = Math.min(100, skills.kindness + 4);
+        obedience = Math.min(100, obedience + 5);
+      }
+
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 16);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        family: {
+          ...prev.family,
+          partner: {
+            ...prev.family.partner,
+            happiness: Math.min(100, prev.family.partner.happiness + 3),
+          },
+          children: prev.family.children.map((c) =>
+            c.id === childId
+              ? {
+                  ...c,
+                  mood: 'joyful',
+                  obedience,
+                  needs,
+                  skills,
+                }
+              : c,
+          ),
+        },
+      };
+    });
+
+    if (action === 'feed') {
+      pushToast('Meal Shared', `Fed ${child.name} a warm homestead meal.`, 'success');
+      return `${child.name} enjoyed a healthy homestead meal (+35 Hunger, +12 Comfort).`;
+    }
+    if (action === 'play') {
+      pushToast('Playtime!', `Played together with ${child.name}.`, 'success');
+      return `You played games with ${child.name} (+22 Happiness, +6 Creativity).`;
+    }
+    if (action === 'praise') {
+      pushToast('Encouragement', `Praised & hugged ${child.name}.`, 'success');
+      return `${child.name} beamed at your warm hug & praise (+18 Happiness, +6 Listening).`;
+    }
+    pushToast('Story & Lesson', `Read and taught ${child.name} new things.`, 'success');
+    return `Shared a lesson and story with ${child.name} (+8 Curiosity, +5 Listening).`;
+  };
+
+  const handleDisciplineChild = (childId: string, action: ChildDisciplineAction): string => {
+    const child = saveRef.current.family.children.find((c) => c.id === childId);
+    if (!child) return '';
+    soundEngine.playUiClick();
+
+    commitSave((prev) => {
+      const target = prev.family.children.find((c) => c.id === childId);
+      if (!target) return prev;
+      let obedience = target.obedience ?? 82;
+      let timeOutUntilTime = target.timeOutUntilTime ?? null;
+      let choresCompleted = target.choresCompleted ?? 0;
+      const needs = { ...target.needs };
+      const skills = { ...target.skills };
+      let mood = target.mood;
+
+      if (action === 'time_out') {
+        obedience = Math.min(100, obedience + 14);
+        timeOutUntilTime = (prev.worldTime + 1.5) % 24;
+        needs.happiness = Math.max(25, needs.happiness - 6);
+        mood = 'tired';
+      } else if (action === 'chores') {
+        obedience = Math.min(100, obedience + 12);
+        choresCompleted += 1;
+        skills.kindness = Math.min(100, skills.kindness + 5);
+        mood = 'content';
+      } else if (action === 'gentle_scold') {
+        obedience = Math.min(100, obedience + 10);
+        needs.happiness = Math.max(25, needs.happiness - 5);
+        mood = 'content';
+      } else if (action === 'early_bedtime') {
+        obedience = Math.min(100, obedience + 9);
+        needs.sleep = Math.min(100, needs.sleep + 30);
+        needs.comfort = Math.min(100, needs.comfort + 8);
+        mood = 'content';
+      }
+
+      const lvl = applyXpAndLevel(prev.xp, prev.level, action === 'chores' ? 14 : 8);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        family: {
+          ...prev.family,
+          children: prev.family.children.map((c) =>
+            c.id === childId
+              ? {
+                  ...c,
+                  obedience,
+                  mischiefReason: null,
+                  timeOutUntilTime,
+                  choresCompleted,
+                  mood,
+                  needs,
+                  skills,
+                }
+              : c,
+          ),
+        },
+      };
+    });
+
+    if (action === 'time_out') {
+      pushToast('Time-Out Corner', `${child.name} is taking a calm quiet break indoors.`, 'info');
+      return `${child.name} walked to the indoor quiet corner for a 90-minute calm Time-Out (+14 Listening).`;
+    }
+    if (action === 'chores') {
+      pushToast('Chores Completed', `${child.name} helped tidy the homestead (+14 XP).`, 'success');
+      return `${child.name} picked up toys and helped tidy the yard (+12 Listening, +5 Kindness).`;
+    }
+    if (action === 'gentle_scold') {
+      pushToast('Guidance Given', `Had a clear, firm talk with ${child.name}.`, 'info');
+      return `You had an honest, firm conversation with ${child.name} about house rules (+10 Listening).`;
+    }
+    pushToast('Early Bedtime', `${child.name} tucked in early to rest.`, 'success');
+    return `${child.name} got tucked into bed early to rest (+30 Sleep, +9 Listening).`;
+  };
+
+  const handleTakeFamilyPhoto = () => {
+    soundEngine.playDiscovery();
+    commitSave((prev) => {
+      const members = [
+        prev.characterProfile.name,
+        prev.family.partner.name,
+        ...prev.family.children.map((c) => c.name),
+      ];
+      const photo: FamilyPhotoRecord = {
+        id: createUid('photo'),
+        title:
+          prev.family.children.length > 0
+            ? `Green Valley Family Portrait (Day ${prev.dayCount})`
+            : `${prev.characterProfile.name} & ${prev.family.partner.name} Portrait`,
+        members,
+        locationName: hud.playerInsideHouse ? 'Homestead Living Room' : hud.regionName,
+        dayCount: prev.dayCount,
+        createdAt: Date.now(),
+      };
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 25);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        family: {
+          ...prev.family,
+          photos: [photo, ...prev.family.photos].slice(0, 12),
+          partner: {
+            ...prev.family.partner,
+            happiness: Math.min(100, prev.family.partner.happiness + 8),
+            relationship: Math.min(100, prev.family.partner.relationship + 5),
+          },
+          children: prev.family.children.map((c) => ({
+            ...c,
+            needs: {
+              ...c.needs,
+              happiness: Math.min(100, c.needs.happiness + 10),
+            },
+          })),
+        },
+      };
+    });
+    pushToast('Family Portrait Saved!', 'Added a keepsake portrait to your Homestead Album.', 'discovery');
+  };
+
+  const handleCelebrateFamilyDinner = () => {
+    soundEngine.playCraftSuccess();
+    commitSave((prev) => {
+      const lvl = applyXpAndLevel(prev.xp, prev.level, 35);
+      return {
+        ...prev,
+        xp: lvl.xp,
+        level: lvl.level,
+        survival: {
+          ...prev.survival,
+          hunger: Math.min(100, prev.survival.hunger + 40),
+          thirst: Math.min(100, prev.survival.thirst + 25),
+          rest: Math.min(100, prev.survival.rest + 10),
+        },
+        family: {
+          ...prev.family,
+          partner: {
+            ...prev.family.partner,
+            happiness: Math.min(100, prev.family.partner.happiness + 14),
+            relationship: Math.min(100, prev.family.partner.relationship + 8),
+            mood: 'joyful',
+            memories: [
+              ...prev.family.partner.memories.slice(-7),
+              `Day ${prev.dayCount}: Celebrated a warm family dinner together.`,
+            ],
+          },
+          children: prev.family.children.map((c) => ({
+            ...c,
+            mood: 'joyful',
+            mischiefReason: null,
+            needs: {
+              ...c.needs,
+              hunger: Math.min(100, c.needs.hunger + 40),
+              happiness: Math.min(100, c.needs.happiness + 20),
+              attention: Math.min(100, c.needs.attention + 20),
+            },
+          })),
+        },
+      };
+    });
+    pushToast('Family Celebration Meal!', 'Everyone is nourished, happy, and together (+35 XP).', 'discovery');
   };
 
   // ============================================================
@@ -2364,6 +2894,7 @@ export default function App() {
           }}
           onDismantleBuild={() => engineRef.current?.dismantleNearestBuilding()}
           onRequestPointerLock={() => engineRef.current?.requestPointerLock()}
+          onUseActiveHotbarItem={handleUseActiveHotbarItem}
         />
       )}
 
@@ -2486,6 +3017,24 @@ export default function App() {
           save={save}
           worldTime={hud.worldTime}
           onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'family' && (
+        <FamilyModal
+          save={save}
+          worldTime={hud.worldTime}
+          initialChildId={selectedChildId}
+          onClose={() => {
+            setSelectedChildId(null);
+            engineRef.current?.setTalkingChild(null);
+            setActiveModal(null);
+          }}
+          onWelcomeChild={handleWelcomeChild}
+          onNurtureChild={handleNurtureChild}
+          onDisciplineChild={handleDisciplineChild}
+          onTakeFamilyPhoto={handleTakeFamilyPhoto}
+          onCelebrateFamilyDinner={handleCelebrateFamilyDinner}
         />
       )}
 
@@ -2776,6 +3325,12 @@ export default function App() {
           }}
           onAction={handlePartnerAction}
           onGiveGift={handleGivePartnerGift}
+          onOpenFamily={() => {
+            setPartnerModalOpen(false);
+            engineRef.current?.setTalkingPartner(false);
+            setSelectedChildId(null);
+            setActiveModal('family');
+          }}
         />
       )}
 

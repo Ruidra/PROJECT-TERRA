@@ -31,8 +31,11 @@ export interface PlayerVisualRig {
   browL: THREE.Mesh;
   browR: THREE.Mesh;
   mouthMesh: THREE.Mesh;
+  flameAura: THREE.Group;
+  flameLight: THREE.PointLight;
   swingTimer: number;
   equipFlourish: number;
+  landSquash: number;
   baseEyeScaleY: number;
 }
 
@@ -264,6 +267,34 @@ export function createPlayerRig(): PlayerVisualRig {
   shadowDisc.position.y = 0.02;
   root.add(shadowDisc);
 
+  // 3D Fire Hazard Flame Aura (hidden unless player catches fire)
+  const flameAura = new THREE.Group();
+  flameAura.position.y = 0.92;
+  const flameMatOuter = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  const flameMatInner = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const tongue = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.95, 6), i % 2 === 0 ? flameMatOuter : flameMatInner);
+    tongue.position.set(Math.cos(a) * 0.18, 0.05 + (i % 2) * 0.14, Math.sin(a) * 0.18);
+    tongue.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.16;
+    flameAura.add(tongue);
+  }
+  const flameLight = new THREE.PointLight(0xff7a1a, 0, 10, 1.8);
+  flameLight.position.y = 0.45;
+  flameAura.add(flameLight);
+  flameAura.visible = false;
+  bodyPivot.add(flameAura);
+
   return {
     root,
     bodyPivot,
@@ -291,8 +322,11 @@ export function createPlayerRig(): PlayerVisualRig {
     browL,
     browR,
     mouthMesh,
+    flameAura,
+    flameLight,
     swingTimer: 0,
     equipFlourish: 0,
+    landSquash: 0,
     baseEyeScaleY: 1,
   };
 }
@@ -465,9 +499,23 @@ export function animatePlayerRig(
   elapsed: number,
   pose: PlayerPose = 'standing',
   turnLean = 0,
+  onFire = false,
+  isSwimming = false,
 ): void {
   if (rig.swingTimer > 0) rig.swingTimer = Math.max(0, rig.swingTimer - dt * 4.5);
   if (rig.equipFlourish > 0) rig.equipFlourish = Math.max(0, rig.equipFlourish - dt * 3.0);
+  if (rig.landSquash > 0) rig.landSquash = Math.max(0, rig.landSquash - dt * 5.2);
+
+  // Flame aura animation
+  rig.flameAura.visible = onFire;
+  if (onFire) {
+    rig.flameAura.rotation.y = elapsed * 5.2;
+    const flick = 1 + Math.sin(elapsed * 24) * 0.16;
+    rig.flameAura.scale.set(flick, 0.9 + Math.cos(elapsed * 20) * 0.24, flick);
+    rig.flameLight.intensity = 2.8 + Math.sin(elapsed * 26) * 0.9;
+  } else {
+    rig.flameLight.intensity = 0;
+  }
 
   // Natural blinking (closed when sleeping)
   if (pose === 'sleeping') {
@@ -481,6 +529,8 @@ export function animatePlayerRig(
   }
 
   if (pose === 'sitting') {
+    rig.bodyPivot.scale.set(1, 1, 1);
+    rig.headGroup.rotation.z = THREE.MathUtils.damp(rig.headGroup.rotation.z, 0, 10, dt);
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, -0.06, 10, dt);
     rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 10, dt);
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, -0.34, 10, dt);
@@ -492,6 +542,8 @@ export function animatePlayerRig(
   }
 
   if (pose === 'sleeping') {
+    rig.bodyPivot.scale.set(1, 1, 1);
+    rig.headGroup.rotation.z = THREE.MathUtils.damp(rig.headGroup.rotation.z, 0, 10, dt);
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, -Math.PI * 0.48, 8, dt);
     rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 8, dt);
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, 0.22, 8, dt);
@@ -502,12 +554,48 @@ export function animatePlayerRig(
     return;
   }
 
-  rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, 0, 12, dt);
+  if (isSwimming) {
+    rig.bodyPivot.scale.set(1, 1, 1);
+    const swimFwd = speed > 0.35 ? 0.62 : 0.14;
+    rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, swimFwd, 8, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, Math.sin(elapsed * 5) * 0.08, 8, dt);
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, -0.18 + Math.sin(elapsed * 3.5) * 0.05, 8, dt);
+    const stroke = elapsed * (speed > 0.35 ? 6.5 : 3.2);
+    rig.leftArmPivot.rotation.x = -0.95 + Math.sin(stroke) * 0.85;
+    if (rig.swingTimer <= 0) {
+      rig.rightArmPivot.rotation.x = -0.95 - Math.sin(stroke) * 0.85;
+    }
+    rig.leftLegPivot.rotation.x = Math.sin(stroke * 1.4) * 0.45;
+    rig.rightLegPivot.rotation.x = -Math.sin(stroke * 1.4) * 0.45;
+    return;
+  }
+
+  const fwdLean = isGrounded ? (speed > 6.5 ? 0.1 : speed > 0.4 ? 0.04 : 0) : -0.04;
+  rig.bodyPivot.rotation.x = THREE.MathUtils.damp(
+    rig.bodyPivot.rotation.x,
+    fwdLean + rig.landSquash * 0.18,
+    12,
+    dt,
+  );
   rig.bodyPivot.rotation.z = THREE.MathUtils.damp(
     rig.bodyPivot.rotation.z,
     THREE.MathUtils.clamp(turnLean, -0.14, 0.14),
     10,
     dt,
+  );
+  rig.headGroup.rotation.z = THREE.MathUtils.damp(
+    rig.headGroup.rotation.z,
+    THREE.MathUtils.clamp(-turnLean * 0.42, -0.08, 0.08),
+    10,
+    dt,
+  );
+
+  const sq = rig.landSquash * 0.12;
+  const airStretch = !isGrounded ? 0.035 : 0;
+  rig.bodyPivot.scale.set(
+    1 + sq * 0.45 - airStretch * 0.4,
+    1 - sq + airStretch,
+    1 + sq * 0.45 - airStretch * 0.4,
   );
 
   if (!isGrounded) {
@@ -516,6 +604,7 @@ export function animatePlayerRig(
     rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, -0.35, 10, dt);
     rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, -0.6, 10, dt);
     rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(rig.rightArmPivot.rotation.x, -0.5, 10, dt);
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, 0.02, 10, dt);
   } else if (speed > 0.4) {
     const freq = speed > 6.5 ? 12.5 : 8.5;
     const amp = speed > 6.5 ? 0.78 : 0.48;
@@ -523,7 +612,8 @@ export function animatePlayerRig(
     rig.leftLegPivot.rotation.x = Math.sin(phase) * amp;
     rig.rightLegPivot.rotation.x = -Math.sin(phase) * amp;
     rig.leftArmPivot.rotation.x = -Math.sin(phase) * amp * 0.75;
-    rig.bodyPivot.position.y = Math.abs(Math.cos(phase)) * (speed > 6.5 ? 0.08 : 0.04);
+    rig.bodyPivot.position.y =
+      Math.abs(Math.cos(phase)) * (speed > 6.5 ? 0.08 : 0.04) - rig.landSquash * 0.14;
     if (rig.swingTimer <= 0) {
       rig.rightArmPivot.rotation.x = Math.sin(phase) * amp * 0.65;
     }
@@ -533,7 +623,12 @@ export function animatePlayerRig(
     rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, 0, 10, dt);
     rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, 0, 10, dt);
     rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, breath, 10, dt);
-    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, breath * 0.5, 8, dt);
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(
+      rig.bodyPivot.position.y,
+      breath * 0.5 - rig.landSquash * 0.14,
+      8,
+      dt,
+    );
     if (rig.swingTimer <= 0) {
       rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(
         rig.rightArmPivot.rotation.x,
